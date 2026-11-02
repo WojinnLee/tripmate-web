@@ -1,0 +1,142 @@
+import { Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
+import { conflict, requireFound } from "@/lib/api/errors";
+import { datesBetween, dbDate, dateString, futureDate, type BookingInput, hotelQuery, restaurantQuery, ticketQuery } from "@/lib/validations/business";
+import { z } from "zod";
+import { transaction, type Tx } from "./transaction";
+
+type Item = BookingInput["items"][number];
+export async function lockRoom(tx: Tx, id: number) {
+  await tx.$queryRaw`SELECT id FROM room_types WHERE id = ${id} FOR UPDATE`;
+  return requireFound(await tx.room_types.findUnique({ where: { id } }));
+}
+export async function lockTicket(tx: Tx, id: number) {
+  await tx.$queryRaw`SELECT id FROM ticket_types WHERE id = ${id} FOR UPDATE`;
+  return requireFound(await tx.ticket_types.findUnique({ where: { id } }));
+}
+export async function lockRestaurant(tx: Tx, id: number) {
+  await tx.$queryRaw`SELECT place_id FROM restaurant_details WHERE place_id = ${id} FOR UPDATE`;
+  return requireFound(await tx.restaurant_details.findUnique({ where: { place_id: id } }));
+}
+export async function hotelQuote(tx: Tx, roomId: number, checkIn: string, checkOut: string, quantity: number) {
+  futureDate(checkIn);
+  const dates = datesBetween(checkIn, checkOut);
+  const room = requireFound(await tx.room_types.findUnique({ where: { id: roomId } }));
+  const [rates, inventory] = await Promise.all([
+    tx.room_rates.findMany({ where: { room_type_id: roomId, rate_date: { in: dates } }, orderBy: { rate_date: "asc" } }),
+    tx.room_inventory.findMany({ where: { room_type_id: roomId, inventory_date: { in: dates } }, orderBy: { inventory_date: "asc" } }),
+  ]);
+  const validRates = rates.length === dates.length && rates.every(r => r.currency === "VND" && r.price.gte(0));
+  const enough = inventory.length === dates.length && inventory.every(r => r.total_rooms - r.reserved_rooms >= quantity);
+  const unit = validRates ? rates.reduce((sum, rate) => sum.plus(rate.price), new Prisma.Decimal(0)) : null;
+  return { room, dates, inventory, rates, available: validRates && enough,
+    reason: !validRates ? "MISSING_RATE" : !enough ? "INSUFFICIENT_INVENTORY" : null,
+    unitPrice: unit, totalAmount: unit?.mul(quantity) ?? null, currency: "VND" };
+}
+export async function restaurantQuote(tx: Tx, restaurantId: number, tableId: number, day: string, start: number, end: number, guests: number) {
+  futureDate(day, start);
+  if (start >= end) conflict("Giờ kết thúc phải sau giờ bắt đầu");
+  const table = requireFound(await tx.restaurant_tables.findUnique({ where: { id: tableId } }));
+  if (table.restaurant_id !== restaurantId) conflict("Bàn không thuộc nhà hàng");
+  const date = dbDate(day);
+  const schedule = await tx.restaurant_schedules.findUnique({ where: { restaurant_id_weekday: { restaurant_id: restaurantId, weekday: date.getUTCDay() } } });
+  const occupied = await tx.restaurant_reservations.count({ where: { table_id: tableId, reservation_date: date, status: "ACTIVE", start_minute: { lt: end }, end_minute: { gt: start } } });
+  const validHours = schedule && start >= schedule.open_minute && end <= schedule.close_minute && end - start <= schedule.max_duration;
+  return { table, available: table.status === "ACTIVE" && table.capacity >= guests && !!validHours && occupied === 0,
+    reason: table.status !== "ACTIVE" ? "INACTIVE" : table.capacity < guests ? "CAPACITY_EXCEEDED" : !validHours ? "OUTSIDE_SCHEDULE" : occupied ? "TIME_CONFLICT" : null,
+    schedule, date, start, end, guests };
+}
+export async function ticketQuote(tx: Tx, ticketId: number, day: string, quantity: number) {
+  futureDate(day);
+  const ticket = requireFound(await tx.ticket_types.findUnique({ where: { id: ticketId } }));
+  const inventory = await tx.ticket_inventory.findUnique({ where: { ticket_type_id_inventory_date: { ticket_type_id: ticketId, inventory_date: dbDate(day) } } });
+  const available = ticket.status === "ACTIVE" && ticket.currency === "VND" && !!inventory && inventory.total_quantity - inventory.reserved_quantity >= quantity;
+  return { ticket, inventory, available, totalAmount: ticket.price.mul(quantity), currency: ticket.currency };
+}
+
+export async function holdItem(tx: Tx, input: Item): Promise<{ data: Prisma.booking_itemsUncheckedCreateWithoutBookingInput; reservation?: { table_id: number; reservation_date: Date; start_minute: number; end_minute: number; guest_count: number } }> {
+  const place = requireFound(await tx.places.findUnique({ where: { id: input.placeId }, select: { id: true, kind: true, name: true } }));
+  if (place.kind !== input.serviceType) conflict("Địa điểm không đúng loại dịch vụ");
+  if (input.serviceType === "HOTEL") {
+    const room = await lockRoom(tx, input.roomTypeId);
+    if (room.hotel_id !== place.id) conflict("Loại phòng không thuộc khách sạn");
+    const quote = await hotelQuote(tx, room.id, input.checkIn, input.checkOut, input.quantity);
+    if (!quote.available || !quote.unitPrice || !quote.totalAmount) conflict("Không đủ phòng hoặc chưa cấu hình giá cho toàn bộ ngày lưu trú");
+    for (const day of quote.dates) {
+      const changed = await tx.$executeRaw`UPDATE room_inventory SET reserved_rooms = reserved_rooms + ${input.quantity}, updated_at = UTC_TIMESTAMP(3) WHERE room_type_id = ${room.id} AND inventory_date = ${day} AND total_rooms - reserved_rooms >= ${input.quantity}`;
+      if (changed !== 1) conflict("Không đủ phòng");
+    }
+    return { data: { place_id: place.id, room_type_id: room.id, service_type: "HOTEL", service_name: place.name, option_name: room.name, start_date: dbDate(input.checkIn), end_date: dbDate(input.checkOut), quantity: input.quantity, unit_price: quote.unitPrice, subtotal: quote.totalAmount,
+      pricing_snapshot: quote.rates.map(r => ({ date: dateString(r.rate_date), price: r.price.toFixed(2), currency: r.currency })) } };
+  }
+  if (input.serviceType === "ATTRACTION") {
+    const ticket = await lockTicket(tx, input.ticketTypeId);
+    if (ticket.attraction_id !== place.id) conflict("Loại vé không thuộc điểm tham quan");
+    const quote = await ticketQuote(tx, ticket.id, input.date, input.quantity);
+    if (!quote.available) conflict("Không đủ vé hoặc loại vé chưa hoạt động");
+    const changed = await tx.$executeRaw`UPDATE ticket_inventory SET reserved_quantity = reserved_quantity + ${input.quantity}, updated_at = UTC_TIMESTAMP(3) WHERE ticket_type_id = ${ticket.id} AND inventory_date = ${dbDate(input.date)} AND total_quantity - reserved_quantity >= ${input.quantity}`;
+    if (changed !== 1) conflict("Không đủ vé");
+    return { data: { place_id: place.id, ticket_type_id: ticket.id, service_type: "ATTRACTION", service_name: place.name, option_name: ticket.name, start_date: dbDate(input.date), end_date: dbDate(input.date), quantity: input.quantity, unit_price: ticket.price, subtotal: quote.totalAmount, pricing_snapshot: { price: ticket.price.toFixed(2), currency: ticket.currency } } };
+  }
+  await lockRestaurant(tx, place.id);
+  await tx.$queryRaw`SELECT id FROM restaurant_tables WHERE id = ${input.tableId} FOR UPDATE`;
+  const quote = await restaurantQuote(tx, place.id, input.tableId, input.date, input.startTime, input.endTime, input.guestCount);
+  if (!quote.available) conflict("Bàn không khả dụng: " + quote.reason);
+  return { data: { place_id: place.id, service_type: "RESTAURANT", service_name: place.name, option_name: quote.table.table_code, start_date: quote.date, end_date: quote.date, quantity: 1, unit_price: "0", subtotal: "0", pricing_snapshot: { policy: "NO_PREPAYMENT", currency: "VND", guestCount: input.guestCount } },
+    reservation: { table_id: quote.table.id, reservation_date: quote.date, start_minute: quote.start, end_minute: quote.end, guest_count: quote.guests } };
+}
+
+export function hotelAvailability(hotelId: number, query: z.infer<typeof hotelQuery>) {
+  return transaction(async tx => {
+    requireFound(await tx.hotel_details.findUnique({ where: { place_id: hotelId } }));
+    datesBetween(query.checkIn, query.checkOut);
+    futureDate(query.checkIn);
+    const rooms = await tx.room_types.findMany({ where: { hotel_id: hotelId }, orderBy: { id: "asc" } });
+    const result = [];
+    for (const room of rooms) {
+      const q = await hotelQuote(tx, room.id, query.checkIn, query.checkOut, query.quantity);
+      result.push({ roomTypeId: room.id, name: room.name, available: q.available, reason: q.reason, unitPrice: q.unitPrice, totalAmount: q.totalAmount, currency: q.currency, nights: q.rates.map(r => ({ date: dateString(r.rate_date), price: r.price })), inventory: q.inventory.map(i => ({ date: dateString(i.inventory_date), total: i.total_rooms, reserved: i.reserved_rooms, available: i.total_rooms - i.reserved_rooms })) });
+    }
+    return result;
+  });
+}
+export async function hotelRooms(hotelId: number) {
+  requireFound(await prisma.hotel_details.findUnique({ where: { place_id: hotelId } }));
+  return prisma.room_types.findMany({ where: { hotel_id: hotelId }, include: { room_images: true }, orderBy: { id: "asc" } });
+}
+export async function roomRates(roomId: number, query: z.infer<typeof hotelQuery>) {
+  requireFound(await prisma.room_types.findUnique({ where: { id: roomId } }));
+  const dates = datesBetween(query.checkIn, query.checkOut);
+  return prisma.room_rates.findMany({ where: { room_type_id: roomId, rate_date: { in: dates } }, orderBy: { rate_date: "asc" } });
+}
+export function restaurantAvailability(restaurantId: number, q: z.infer<typeof restaurantQuery>) {
+  return transaction(async tx => {
+    requireFound(await tx.restaurant_details.findUnique({ where: { place_id: restaurantId } }));
+    futureDate(q.date, q.startTime);
+    if (q.startTime >= q.endTime) conflict("Giờ kết thúc phải sau giờ bắt đầu");
+    const tables = await tx.restaurant_tables.findMany({ where: { restaurant_id: restaurantId }, orderBy: { id: "asc" } });
+    const result = [];
+    for (const table of tables) {
+      const quote = await restaurantQuote(tx, restaurantId, table.id, q.date, q.startTime, q.endTime, q.guestCount);
+      result.push({ table: quote.table, available: quote.available, reason: quote.reason, schedule: quote.schedule, paymentPolicy: "NO_PREPAYMENT" });
+    }
+    return result;
+  });
+}
+export async function attractionTickets(placeId: number) {
+  requireFound(await prisma.attraction_details.findUnique({ where: { place_id: placeId } }));
+  return prisma.ticket_types.findMany({ where: { attraction_id: placeId, status: "ACTIVE" }, orderBy: { id: "asc" } });
+}
+export function attractionAvailability(placeId: number, q: z.infer<typeof ticketQuery>) {
+  return transaction(async tx => {
+    requireFound(await tx.attraction_details.findUnique({ where: { place_id: placeId } }));
+    futureDate(q.date);
+    const tickets = await tx.ticket_types.findMany({ where: { attraction_id: placeId, id: q.ticketTypeId, status: "ACTIVE" }, orderBy: { id: "asc" } });
+    const result = [];
+    for (const ticket of tickets) {
+      const quote = await ticketQuote(tx, ticket.id, q.date, q.quantity);
+      result.push({ ticketType: ticket, available: quote.available, availableQuantity: quote.inventory ? quote.inventory.total_quantity - quote.inventory.reserved_quantity : 0, totalAmount: quote.totalAmount, currency: quote.currency });
+    }
+    return result;
+  });
+}

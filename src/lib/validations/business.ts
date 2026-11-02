@@ -1,0 +1,64 @@
+import { z } from "zod";
+import { InvalidInputError } from "@/lib/api/pagination";
+
+export const id = z.number().int().min(1).max(2147483647);
+export const quantity = z.number().int().min(1).max(1000);
+export const total = z.number().int().min(0).max(1000000);
+export const text = z.string().trim().min(1).max(150);
+export const note = z.string().trim().max(5000);
+export const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
+export const money = z.string().regex(/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/, "Phải là chuỗi số tiền không âm, tối đa 2 chữ số thập phân");
+export const currency = z.literal("VND").default("VND");
+export const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
+  const d = new Date(s + "T00:00:00.000Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s && s >= "2000-01-01" && s <= "2100-12-31";
+}, "Ngày phải tồn tại, định dạng YYYY-MM-DD (2000–2100)");
+export const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).transform(s => Number(s.slice(0, 2)) * 60 + Number(s.slice(3)));
+export const dbDate = (s: string) => new Date(s + "T00:00:00.000Z");
+export const dateString = (d: Date) => d.toISOString().slice(0, 10);
+export const dayNumber = (start: Date, current: Date) => Math.round((current.getTime() - start.getTime()) / 86400000) + 1;
+export function datesBetween(start: string, end: string, inclusive = false, max = 31) {
+  const a = dbDate(start), b = dbDate(end);
+  const count = (b.getTime() - a.getTime()) / 86400000 + (inclusive ? 1 : 0);
+  if (count < 1 || count > max) throw new InvalidInputError("Khoảng ngày phải từ 1 đến " + max + " ngày");
+  return Array.from({ length: count }, (_, i) => new Date(a.getTime() + i * 86400000));
+}
+export function futureDate(value: string, minute?: number) {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const get = (key: string) => parts.find(p => p.type === key)!.value;
+  const today = `${get("year")}-${get("month")}-${get("day")}`;
+  if (value < today || (value === today && minute !== undefined && minute <= Number(get("hour")) * 60 + Number(get("minute")))) throw new InvalidInputError("Không thể đặt dịch vụ trong quá khứ (giờ Việt Nam)");
+}
+export const hotelQuery = z.strictObject({ checkIn: date, checkOut: date, quantity: z.coerce.number().int().min(1).max(100).default(1) });
+export const restaurantQuery = z.strictObject({ date, startTime: time, endTime: time, guestCount: z.coerce.number().int().min(1).max(1000) });
+export const ticketQuery = z.strictObject({ date, quantity: z.coerce.number().int().min(1).max(1000).default(1), ticketTypeId: z.coerce.number().int().positive().optional() });
+export const bookingSchema = z.strictObject({
+  contactName: z.string().trim().min(1).max(120), contactEmail: email, contactPhone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/),
+  items: z.array(z.discriminatedUnion("serviceType", [
+    z.strictObject({ serviceType: z.literal("HOTEL"), placeId: id, roomTypeId: id, checkIn: date, checkOut: date, quantity: z.number().int().min(1).max(100) }),
+    z.strictObject({ serviceType: z.literal("RESTAURANT"), placeId: id, tableId: id, date, startTime: time, endTime: time, guestCount: quantity }),
+    z.strictObject({ serviceType: z.literal("ATTRACTION"), placeId: id, ticketTypeId: id, date, quantity }),
+  ])).min(1).max(10),
+});
+export type BookingInput = z.infer<typeof bookingSchema>;
+export const profileSchema = z.strictObject({ fullName: z.string().trim().min(1).max(120).optional(), phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/).nullable().optional(), avatarUrl: z.url().max(2048).refine(s => s.startsWith("https://"), "URL phải dùng HTTPS").nullable().optional() }).refine(v => Object.keys(v).length > 0);
+export const registerSchema = z.strictObject({ email, password: z.string().min(12).max(128), fullName: z.string().trim().min(1).max(120) });
+export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
+export const tripSchema = z.strictObject({ title: text, description: note.nullable().optional(), destinationId: id.nullable().optional(), startDate: date, endDate: date, estimatedBudget: money.default("0"), currency, status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).default("DRAFT") });
+export const tripPatchSchema = tripSchema.partial().extend({ estimatedBudget: money.optional(), currency: z.literal("VND").optional(), status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).optional() }).refine(v => Object.keys(v).length > 0);
+export const daySchema = z.strictObject({ date, note: note.nullable().optional() });
+export const dayPatchSchema = z.strictObject({ note: note.nullable() });
+export const itemSchema = z.strictObject({ placeId: id.nullable().optional(), title: text, note: note.nullable().optional(), startTime: time.nullable().optional(), endTime: time.nullable().optional(), estimatedCost: money.default("0"), actualCost: money.nullable().optional(), sortOrder: total.optional() });
+export const itemPatchSchema = itemSchema.partial().extend({ estimatedCost: money.optional() }).refine(v => Object.keys(v).length > 0);
+export const reorderSchema = z.strictObject({ dayId: id, itemIds: z.array(id).max(500) });
+export const memberSchema = z.strictObject({ userId: id, role: z.enum(["EDITOR", "VIEWER"]) });
+export const paymentSchema = z.strictObject({ method: z.enum(["PAY_AT_SERVICE", "INTERNAL"]) });
+export const paymentStatusSchema = z.strictObject({ status: z.enum(["PAID", "FAILED", "REFUNDED"]), reference: z.string().trim().min(3).max(100).optional(), note: z.string().trim().min(1).max(500) });
+export const bookingStatusSchema = z.strictObject({ status: z.enum(["CONFIRMED", "CANCELLED", "COMPLETED"]), note: z.string().trim().min(1).max(500) });
+
+export function queryObject(request: Request) {
+  const params = new URL(request.url).searchParams;
+  for (const key of params.keys()) if (params.getAll(key).length > 1) throw new InvalidInputError("Tham số bị lặp: " + key);
+  return Object.fromEntries(params);
+}

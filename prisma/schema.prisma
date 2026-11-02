@@ -23,6 +23,7 @@ model attraction_categories {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model attraction_details {
+  ticket_types          ticket_types[]
   place_id              Int                   @id
   kind                  String                @db.VarChar(20)
   category_id           Int
@@ -64,6 +65,7 @@ model data_sources {
 }
 
 model destinations {
+  trips  trips[]
   id     Int      @id @default(autoincrement())
   name   String   @db.VarChar(255)
   slug   String   @unique(map: "uq_destinations_1")
@@ -125,6 +127,8 @@ model place_images {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model places {
+  booking_items            booking_items[]
+  trip_items               trip_items[]
   id                       Int                   @id @default(autoincrement())
   source_id                Int
   external_id              String                @db.VarChar(128)
@@ -172,6 +176,8 @@ model places {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model restaurant_details {
+  tables                  restaurant_tables[]
+  schedules               restaurant_schedules[]
   place_id                Int      @id
   kind                    String   @db.VarChar(20)
   cuisine_text            String?  @db.VarChar(255)
@@ -200,6 +206,9 @@ model room_images {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model room_types {
+  inventory       room_inventory[]
+  rates           room_rates[]
+  booking_items   booking_items[]
   id              Int           @id @default(autoincrement())
   hotel_id        Int
   external_id     String?       @db.VarChar(128)
@@ -217,4 +226,350 @@ model room_types {
   hotel_details   hotel_details @relation(fields: [hotel_id], references: [place_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_room_types_1")
 
   @@unique([hotel_id, name], map: "uq_room_types_2")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+enum ServiceType {
+  HOTEL
+  RESTAURANT
+  ATTRACTION
+}
+enum ResourceStatus {
+  ACTIVE
+  INACTIVE
+}
+enum ReservationStatus {
+  ACTIVE
+  CANCELLED
+  COMPLETED
+}
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+enum PaymentMethod {
+  PAY_AT_SERVICE
+  INTERNAL
+}
+enum TripRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+enum TripStatus {
+  DRAFT
+  PLANNED
+  COMPLETED
+}
+
+model users {
+  id              Int        @id @default(autoincrement())
+  email           String     @unique @db.VarChar(254)
+  password_hash   String     @db.VarChar(255)
+  full_name       String     @db.VarChar(120)
+  phone           String?    @db.VarChar(30)
+  avatar_url      String?    @db.VarChar(2048)
+  role            UserRole   @default(USER)
+  status          UserStatus @default(ACTIVE)
+  created_at      DateTime   @default(now()) @db.DateTime(3)
+  updated_at      DateTime   @updatedAt @db.DateTime(3)
+  sessions        user_sessions[]
+  bookings        bookings[]
+  booking_history booking_status_history[]
+  payment_history payment_status_history[]
+  owned_trips     trips[]
+  memberships     trip_members[]
+  @@index([role, status])
+}
+
+model user_sessions {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  token_hash String   @unique @db.Char(64)
+  expires_at DateTime @db.DateTime(3)
+  created_at DateTime @default(now()) @db.DateTime(3)
+  user       users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@index([user_id])
+  @@index([expires_at])
+}
+
+model auth_rate_limits {
+  key        String   @id @db.Char(64)
+  attempts   Int
+  expires_at DateTime @db.DateTime(3)
+  @@index([expires_at])
+}
+
+model room_inventory {
+  id             Int        @id @default(autoincrement())
+  room_type_id   Int
+  inventory_date DateTime   @db.Date
+  total_rooms    Int
+  reserved_rooms Int        @default(0)
+  updated_at     DateTime   @updatedAt @db.DateTime(3)
+  room           room_types @relation(fields: [room_type_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@unique([room_type_id, inventory_date])
+}
+
+model room_rates {
+  id           Int        @id @default(autoincrement())
+  room_type_id Int
+  rate_date    DateTime   @db.Date
+  price        Decimal    @db.Decimal(14, 2)
+  currency     String     @default("VND") @db.Char(3)
+  created_at   DateTime   @default(now()) @db.DateTime(3)
+  updated_at   DateTime   @updatedAt @db.DateTime(3)
+  room         room_types @relation(fields: [room_type_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@unique([room_type_id, rate_date])
+}
+
+model restaurant_tables {
+  id            Int                  @id @default(autoincrement())
+  restaurant_id Int
+  table_code    String               @db.VarChar(50)
+  capacity      Int
+  status        ResourceStatus       @default(ACTIVE)
+  created_at    DateTime             @default(now()) @db.DateTime(3)
+  updated_at    DateTime             @updatedAt @db.DateTime(3)
+  restaurant    restaurant_details   @relation(fields: [restaurant_id], references: [place_id], onDelete: Restrict, onUpdate: NoAction)
+  reservations  restaurant_reservations[]
+  @@unique([restaurant_id, table_code])
+  @@index([restaurant_id, status, capacity])
+}
+
+// One explicit local-time window per weekday. Overnight windows are unsupported.
+model restaurant_schedules {
+  id            Int                @id @default(autoincrement())
+  restaurant_id Int
+  weekday       Int
+  open_minute   Int
+  close_minute  Int
+  max_duration  Int                @default(120)
+  updated_at    DateTime           @updatedAt @db.DateTime(3)
+  restaurant    restaurant_details @relation(fields: [restaurant_id], references: [place_id], onDelete: Restrict, onUpdate: NoAction)
+  @@unique([restaurant_id, weekday])
+}
+
+model ticket_types {
+  id            Int                @id @default(autoincrement())
+  attraction_id Int
+  name          String             @db.VarChar(120)
+  description   String?            @db.Text
+  price         Decimal            @db.Decimal(14, 2)
+  currency      String             @default("VND") @db.Char(3)
+  status        ResourceStatus     @default(ACTIVE)
+  created_at    DateTime           @default(now()) @db.DateTime(3)
+  updated_at    DateTime           @updatedAt @db.DateTime(3)
+  attraction    attraction_details @relation(fields: [attraction_id], references: [place_id], onDelete: Restrict, onUpdate: NoAction)
+  inventory     ticket_inventory[]
+  booking_items booking_items[]
+  @@unique([attraction_id, name])
+  @@index([attraction_id, status])
+}
+
+model ticket_inventory {
+  id                Int          @id @default(autoincrement())
+  ticket_type_id    Int
+  inventory_date    DateTime     @db.Date
+  total_quantity   Int
+  reserved_quantity Int          @default(0)
+  updated_at        DateTime     @updatedAt @db.DateTime(3)
+  ticket            ticket_types @relation(fields: [ticket_type_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@unique([ticket_type_id, inventory_date])
+}
+
+model bookings {
+  id              Int           @id @default(autoincrement())
+  booking_code    String        @unique @db.VarChar(40)
+  user_id         Int
+  idempotency_key String        @db.VarChar(100)
+  request_hash    String        @db.Char(64)
+  status          BookingStatus @default(PENDING)
+  total_amount    Decimal       @db.Decimal(14, 2)
+  currency        String        @default("VND") @db.Char(3)
+  contact_name    String        @db.VarChar(120)
+  contact_email   String        @db.VarChar(254)
+  contact_phone   String        @db.VarChar(30)
+  created_at      DateTime      @default(now()) @db.DateTime(3)
+  updated_at      DateTime      @updatedAt @db.DateTime(3)
+  user            users         @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  items           booking_items[]
+  history         booking_status_history[]
+  payments        payments[]
+  trip_links      trip_bookings[]
+  @@unique([user_id, idempotency_key])
+  @@index([user_id, created_at])
+  @@index([status, created_at])
+}
+
+model booking_items {
+  id               Int         @id @default(autoincrement())
+  booking_id       Int
+  place_id         Int
+  room_type_id     Int?
+  ticket_type_id   Int?
+  service_type     ServiceType
+  service_name     String      @db.VarChar(255)
+  option_name      String?     @db.VarChar(255)
+  start_date       DateTime    @db.Date
+  end_date         DateTime    @db.Date
+  quantity         Int
+  unit_price       Decimal     @db.Decimal(14, 2)
+  subtotal         Decimal     @db.Decimal(14, 2)
+  pricing_snapshot Json
+  booking          bookings    @relation(fields: [booking_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  place            places      @relation(fields: [place_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  room             room_types? @relation(fields: [room_type_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  ticket           ticket_types? @relation(fields: [ticket_type_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  reservation      restaurant_reservations?
+  @@index([booking_id])
+  @@index([place_id])
+  @@index([room_type_id])
+  @@index([ticket_type_id])
+}
+
+model restaurant_reservations {
+  id               Int                @id @default(autoincrement())
+  booking_item_id  Int                @unique
+  table_id         Int
+  reservation_date DateTime           @db.Date
+  start_minute     Int
+  end_minute       Int
+  guest_count      Int
+  status           ReservationStatus  @default(ACTIVE)
+  item             booking_items      @relation(fields: [booking_item_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  table            restaurant_tables  @relation(fields: [table_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@index([table_id, reservation_date, status, start_minute, end_minute])
+}
+
+model booking_status_history {
+  id         Int            @id @default(autoincrement())
+  booking_id Int
+  old_status BookingStatus?
+  new_status BookingStatus
+  changed_by Int
+  note       String?        @db.VarChar(500)
+  created_at DateTime       @default(now()) @db.DateTime(3)
+  booking    bookings       @relation(fields: [booking_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor      users          @relation(fields: [changed_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@index([booking_id, created_at])
+  @@index([changed_by])
+}
+
+// One full-amount payment per booking; retries reuse it. Partial payments unsupported.
+model payments {
+  id                    Int           @id @default(autoincrement())
+  booking_id            Int           @unique
+  amount                Decimal       @db.Decimal(14, 2)
+  currency              String        @db.Char(3)
+  payment_method        PaymentMethod
+  status                PaymentStatus @default(PENDING)
+  transaction_reference String?       @unique @db.VarChar(100)
+  paid_at               DateTime?     @db.DateTime(3)
+  created_at            DateTime      @default(now()) @db.DateTime(3)
+  updated_at            DateTime      @updatedAt @db.DateTime(3)
+  booking               bookings      @relation(fields: [booking_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  history               payment_status_history[]
+}
+
+model payment_status_history {
+  id         Int            @id @default(autoincrement())
+  payment_id Int
+  old_status PaymentStatus?
+  new_status PaymentStatus
+  changed_by Int
+  note       String         @db.VarChar(500)
+  created_at DateTime       @default(now()) @db.DateTime(3)
+  payment    payments       @relation(fields: [payment_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor      users          @relation(fields: [changed_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@index([payment_id, created_at])
+  @@index([changed_by])
+}
+
+model trips {
+  id               Int        @id @default(autoincrement())
+  owner_id         Int
+  title            String     @db.VarChar(150)
+  description      String?    @db.Text
+  destination_id   Int?
+  start_date       DateTime   @db.Date
+  end_date         DateTime   @db.Date
+  estimated_budget Decimal    @default(0) @db.Decimal(14, 2)
+  currency         String     @default("VND") @db.Char(3)
+  status           TripStatus @default(DRAFT)
+  created_at       DateTime   @default(now()) @db.DateTime(3)
+  updated_at       DateTime   @updatedAt @db.DateTime(3)
+  owner            users      @relation(fields: [owner_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  destination      destinations? @relation(fields: [destination_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  members          trip_members[]
+  days             trip_days[]
+  bookings         trip_bookings[]
+  @@index([owner_id, created_at])
+  @@index([destination_id])
+}
+
+model trip_members {
+  trip_id   Int
+  user_id   Int
+  role      TripRole
+  joined_at DateTime @default(now()) @db.DateTime(3)
+  trip      trips    @relation(fields: [trip_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user      users    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@id([trip_id, user_id])
+  @@index([user_id])
+}
+
+model trip_days {
+  id         Int      @id @default(autoincrement())
+  trip_id    Int
+  day_number Int
+  trip_date  DateTime @db.Date
+  note       String?  @db.Text
+  trip       trips    @relation(fields: [trip_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  items      trip_items[]
+  @@unique([trip_id, day_number])
+  @@unique([trip_id, trip_date])
+}
+
+model trip_items {
+  id             Int      @id @default(autoincrement())
+  trip_day_id    Int
+  place_id       Int?
+  title          String   @db.VarChar(150)
+  note           String?  @db.Text
+  start_minute   Int?
+  end_minute     Int?
+  sort_order     Int
+  estimated_cost Decimal  @default(0) @db.Decimal(14, 2)
+  actual_cost    Decimal? @db.Decimal(14, 2)
+  created_at     DateTime @default(now()) @db.DateTime(3)
+  updated_at     DateTime @updatedAt @db.DateTime(3)
+  day            trip_days @relation(fields: [trip_day_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  place          places?  @relation(fields: [place_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@index([trip_day_id, sort_order, id])
+  @@index([place_id])
+}
+
+model trip_bookings {
+  trip_id    Int
+  booking_id Int
+  trip       trips    @relation(fields: [trip_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  booking    bookings @relation(fields: [booking_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  @@id([trip_id, booking_id])
+  @@index([booking_id])
 }

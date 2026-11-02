@@ -6,15 +6,30 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:api": "node scripts/test-api.mjs",
+    "db:audit": "node scripts/db-tools.mjs audit",
+    "db:backup": "node scripts/db-tools.mjs backup",
+    "db:test:prepare": "node scripts/db-tools.mjs prepare-test",
+    "db:verify-v1": "node scripts/db-tools.mjs verify-v1",
+    "db:seed:demo": "tsx prisma/seed-business.ts --demo",
+    "admin:create": "tsx scripts/create-admin.ts",
+    "test:business": "node scripts/test-business.mjs",
+    "db:migrate:plan": "node scripts/migrate-business.mjs",
+    "db:migrate:apply": "node scripts/migrate-business.mjs --apply",
+    "test:migrations": "node scripts/test-migrations.mjs",
+    "test:disconnect": "node scripts/test-disconnect.mjs"
   },
   "dependencies": {
+    "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-mariadb": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "dotenv": "^18.0.9",
+    "iron-session": "9.0.1",
     "next": "16.4.4",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
@@ -25,6 +40,7 @@
     "eslint-config-next": "16.4.4",
     "prisma": "^7.10.1",
     "tailwindcss": "^4",
+    "tsx": "4.21.0",
     "typescript": "^5"
   }
 }

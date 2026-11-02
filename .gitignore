@@ -46,3 +46,7 @@ next-env.d.ts
 .claude/
 .windsurf/
 skills-lock.json
+
+# Local database backups, audit snapshots and integration runtime
+/backups/
+/.local/
