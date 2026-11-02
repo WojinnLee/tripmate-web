@@ -12,6 +12,12 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Installed skill bundles and local review artifacts are not application source.
+    ".agents/**",
+    ".claude/**",
+    ".windsurf/**",
+    ".local/**",
+    "src/generated/**",
   ]),
 ]);
 

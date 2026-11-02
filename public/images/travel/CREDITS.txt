@@ -1,0 +1,26 @@
+TripMate — Nguồn ảnh điểm đến
+
+Ảnh được hiển thị theo khung cắt responsive; không phải ảnh đại diện cho khách sạn hay dịch vụ đang bán.
+
+hero.jpg — Ha Long Bay, Vietnam, Islands
+Tác giả: Vyacheslav Argenberg. CC BY 4.0.
+https://commons.wikimedia.org/wiki/File:Ha_Long_Bay,_Vietnam,_Islands.jpg
+https://creativecommons.org/licenses/by/4.0/
+
+ha-long.jpg — View of sea from Titov Island, Ha Long Bay, Vietnam, 20240128 1337 3732
+Tác giả: Jakub Hałun. CC BY 4.0.
+https://commons.wikimedia.org/wiki/File:View_of_sea_from_Titov_Island,_Ha_Long_Bay,_Vietnam,_20240128_1337_3732.jpg
+https://creativecommons.org/licenses/by/4.0/
+
+da-nang.jpg — Da Nang Dragon Bridge
+Tác giả: Person-with-No Name. CC BY 2.0.
+https://commons.wikimedia.org/wiki/File:Da_Nang_Dragon_Bridge.jpg
+https://creativecommons.org/licenses/by/2.0/
+
+hue.jpg — Hue Vietnam Citadel-of-Huế-13
+Tác giả: CEphoto, Uwe Aranas. CC BY-SA 3.0.
+https://commons.wikimedia.org/wiki/File:Hue_Vietnam_Citadel-of-Hu%E1%BA%BF-13.jpg
+https://creativecommons.org/licenses/by-sa/3.0/
+Ảnh Huế và phiên bản cắt hiển thị được cung cấp theo CC BY-SA 3.0.
+
+Ảnh danh mục được đọc trực tiếp từ API TripMate; nguồn từng địa điểm nằm ở liên kết “Xem nguồn”.
