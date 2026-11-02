@@ -1,13 +1,9 @@
+import { DiscoverySection } from "@/components/discovery-section";
+import { TripPlannerWizard } from "@/components/trip-planner-wizard";
 import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
-import {
-  ArrowUpRight,
-  Compass,
-  MapPin,
-  Search,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ArrowUpRight, Compass, MapPin } from "lucide-react";
 import { Catalog } from "@/components/catalog";
 const destinations = [
   {
@@ -104,32 +100,20 @@ export default function Home() {
           </section>
         </Catalog>
       </Suspense>
-      <section
-        className="how-strip container"
-        aria-label="Khám phá cùng TripMate"
-      >
-        <div>
-          <Search aria-hidden="true" />
-          <p>
-            <strong>Bắt đầu từ điểm đến</strong>
-            <span>Tìm theo khu vực hoặc tên địa điểm.</span>
-          </p>
-        </div>
-        <div>
-          <SlidersHorizontal aria-hidden="true" />
-          <p>
-            <strong>Chọn theo cách của bạn</strong>
-            <span>Nơi nghỉ, ẩm thực và điểm tham quan.</span>
-          </p>
-        </div>
-        <div>
-          <Compass aria-hidden="true" />
-          <p>
-            <strong>Hiểu rõ trước khi đi</strong>
-            <span>Xem thông tin và đối chiếu nguồn cung cấp.</span>
-          </p>
-        </div>
-      </section>
+      <DiscoverySection
+        service="hotels"
+        title="Nơi nghỉ cho hành trình tiếp theo"
+      />
+      <TripPlannerWizard />
+      <DiscoverySection
+        service="restaurants"
+        title="Khám phá ẩm thực địa phương"
+      />
+      <DiscoverySection
+        service="attractions"
+        title="Điểm tham quan và trải nghiệm"
+      />
+
       <section
         className="container help-section"
         id="help"

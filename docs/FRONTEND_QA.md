@@ -65,3 +65,33 @@ Strong control borders are retained for visibility. No unresolved overflow, brok
 Removed the duplicate service-navigation row from the global header; the three service links remain in the search panel. Shared wordmark now reads TripMate without a compass icon or trailing full stop in both header and footer. Header locale now uses 12px secondary text (#52627A), weight 400, a 15px globe and a lighter currency weight.
 
 Validation: ESLint, TypeScript and production build passed. Production browser checks at 1440×900, 768×1024 and 390×844 confirmed both wordmarks, absent duplicate navigation, three remaining search-service links, 12px locale text and no horizontal overflow. Screenshots in `.local/header-review/` were reviewed.
+
+## Homepage V2 visual review — 2026-11-03
+
+Scope: latest user feedback on repetition, typography/actions, planner layout, redundant rail arrows, and source links. References: three screenshots supplied by the user (Trip.com homepage and Vietnam Tourism planner steps). Existing TripMate palette, Inter and Hạ Long hero preserved.
+
+Validation:
+- `npx tsc --noEmit`: passed.
+- `npm run lint`: passed.
+- `npm run build`: passed, including final CSS fallback adjustment.
+- Real Chromium/CDP, production server on localhost:3100: 1440×1000, 768×1024, 390×844. No document horizontal overflow; all three native scrolling discovery rails work; default duplicate catalog absent; no Xem nguồn links.
+- Planner: destination selection and date entry, next through all three steps, review display, required-date blocking, Escape dismissal verified. No runtime exceptions observed in the responsive interaction run.
+- Region-filtered hotel catalog returns actual API cards. Search catalog pagination remains distinct from discovery scrolling.
+- Reviewed screenshots and fixed restaurant cards inheriting column direction, mobile header wrapping, and oversized empty attraction photos. Actual unavailable photos show compact neutral fallback rather than fabricated place imagery.
+- Screenshots: `.local/redesign/home-{1440,768,390}.jpg`, `planner-{1440,768,390}.jpg`, `preferences-{1440,768,390}.jpg`. Initial before capture was unusable because the previous production process referenced stale build assets; do not treat it as a valid visual baseline.
+
+Limitations: no authenticated trip was created during testing, so successful authenticated persistence was not exercised. Explicit save uses the existing POST /api/trips contract with CSRF header; preferences are stored in description. Gemini is not connected, no AI itinerary or booking is generated. Availability/details/account feature expansion remains outside this visual revision. No schema, backend, database, commit or push changes.
+
+## Header/account feedback revision
+
+Removed duplicate header service navigation and header Help link. The rightmost person icon opens an anchored 300px account navigation panel with login/register/planner actions, or profile/logout for a real session. Supports Tab, ArrowDown entry, Escape, click outside and focus leaving the panel. Existing auth dialogs and APIs remain connected. No links to unbuilt account/booking pages were added.
+
+Replaced the duplicate place-name input with service-specific native date inputs. Hotels require arrival/departure in chronological order; restaurants and attractions use a visit date. Dates persist in URL state only and are intentionally excluded from Catalog API filters. Availability remains unconfirmed.
+
+Verified TypeScript, ESLint and production build; Chromium at 1440/768/390: menu positioning, Escape, login dialog launch, date fields and no horizontal overflow/runtime exceptions. Screenshots: .local/redesign/account-{1440,768,390}.jpg.
+
+## Authentication presentation update
+
+User requested UI only, based on the supplied email-first login reference. Added AuthEntry: centered heading, email field, disabled-until-valid email CTA, divider, Google/Apple/Facebook presentation buttons, and close icon. These entry buttons do not invoke login/register or OAuth; they explain that integration will be added later. Existing session lookup/profile/logout remain. Account trigger now highlights the entire person-and-chevron pill on hover, focus and open.
+
+TypeScript, ESLint and production build passed. Reviewed real browser screenshots at 1440/768/390; dropdown, Escape, dialog launch and overflow checks passed. Screenshots: .local/redesign/auth-{1440,768,390}.jpg.

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode, type FormEvent } from "react";
 import {
+  CalendarDays,
   BedDouble,
   Utensils,
   Compass,
@@ -14,7 +15,6 @@ import {
   ChevronRight,
   ImageOff,
   RefreshCw,
-  ExternalLink,
 } from "lucide-react";
 const services = [
   { id: "hotels", label: "Khách sạn", icon: BedDouble },
@@ -60,22 +60,33 @@ function PlaceImage({ place }: { place: Place }) {
 function SearchForm({
   service,
   initialRegion,
-  initialSearch,
   initialStars,
 }: {
   service: string;
   initialRegion: string;
-  initialSearch: string;
   initialStars: string;
 }) {
   const router = useRouter();
+  const dates = useSearchParams();
+  const [startDate, setStartDate] = useState(dates.get("startDate") ?? "");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const params = new URLSearchParams({ service });
-    for (const name of ["region", "search", "stars"]) {
+    const params = new URLSearchParams({ service, submitted: "1" });
+    for (const name of ["region", "stars", "startDate", "endDate"]) {
       const value = String(form.get(name) ?? "").trim();
       if (value) params.set(name, value);
+    }
+    const start = String(form.get("startDate") ?? "");
+    const end = String(form.get("endDate") ?? "");
+    if (
+      service === "hotels" &&
+      ((start && !end) || (!start && end) || (start && end <= start))
+    ) {
+      event.currentTarget
+        .querySelector<HTMLInputElement>("[name=endDate]")
+        ?.reportValidity();
+      return;
     }
     router.push(`/?${params}#catalog`, { scroll: false });
     document.getElementById("catalog")?.scrollIntoView({ block: "start" });
@@ -103,18 +114,45 @@ function SearchForm({
           ),
         )}
       </datalist>
-      <label className="search-field">
-        <span>
-          <Search size={17} aria-hidden="true" /> Tên địa điểm
-        </span>
-        <input
-          name="search"
-          defaultValue={initialSearch}
-          placeholder="Bạn đã có nơi muốn đến…"
-          autoComplete="off"
-          maxLength={255}
-        />
-      </label>
+      <div className="search-dates">
+        <label className="search-field">
+          <span>
+            <CalendarDays size={17} aria-hidden="true" />
+            {service === "hotels"
+              ? "Nhận phòng"
+              : service === "restaurants"
+                ? "Ngày dùng bữa"
+                : "Ngày tham quan"}
+          </span>
+          <input
+            type="date"
+            name="startDate"
+            aria-label={service === "hotels" ? "Ngày nhận phòng" : "Ngày đi"}
+            value={startDate}
+            required
+            onChange={(e) => setStartDate(e.target.value)}
+          />
+        </label>
+        {service === "hotels" && (
+          <label className="search-field">
+            <span>Trả phòng</span>
+            <input
+              type="date"
+              name="endDate"
+              aria-label="Ngày trả phòng"
+              required
+              min={
+                startDate
+                  ? new Date(Date.parse(startDate) + 86400000)
+                      .toISOString()
+                      .slice(0, 10)
+                  : undefined
+              }
+              defaultValue={dates.get("endDate") ?? ""}
+            />
+          </label>
+        )}
+      </div>
       {service === "hotels" ? (
         <label className="search-field star-field">
           <span>Hạng khách sạn</span>
@@ -152,6 +190,9 @@ export function Catalog({ children }: { children: ReactNode }) {
   if (region) query.set("region", region);
   if (search) query.set("search", search);
   if (stars) query.set("stars", stars);
+  const showResults = Boolean(
+    region || search || stars || params.has("page") || params.has("submitted"),
+  );
   const endpoint = `/api/${service}?${query}`;
   const [state, setState] = useState<{
     endpoint: string;
@@ -160,6 +201,7 @@ export function Catalog({ children }: { children: ReactNode }) {
   }>({ endpoint: "" });
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (!showResults) return;
     const controller = new AbortController();
     async function load() {
       try {
@@ -172,13 +214,14 @@ export function Catalog({ children }: { children: ReactNode }) {
         if (!controller.signal.aborted)
           setState({
             endpoint,
-              error: "Không thể tải danh mục. Vui lòng kiểm tra kết nối và thử lại.",
+            error:
+              "Không thể tải danh mục. Vui lòng kiểm tra kết nối và thử lại.",
           });
       }
     }
     void load();
     return () => controller.abort();
-  }, [endpoint, retry]);
+  }, [endpoint, retry, showResults]);
   const current = state.endpoint === endpoint ? state : null;
   const result = current?.result;
   const loading = !current;
@@ -209,10 +252,9 @@ export function Catalog({ children }: { children: ReactNode }) {
           ))}
         </div>
         <SearchForm
-          key={`${service}:${region}:${search}:${stars}`}
+          key={`${service}:${region}:${search}:${stars}:${params.get("startDate")}:${params.get("endDate")}`}
           service={service}
           initialRegion={region}
-          initialSearch={search}
           initialStars={stars}
         />
         <div className="search-caption">
@@ -234,151 +276,136 @@ export function Catalog({ children }: { children: ReactNode }) {
         </noscript>
       </section>
       {children}
-      <section
-        className="catalog-section"
-        id="catalog"
-        aria-labelledby="catalog-title"
-        aria-busy={loading}
-      >
-        <div className="section-heading">
-          <div>
-            <h2 id="catalog-title">
-              {region ? `Khám phá ${region}` : "Tìm một nơi để bắt đầu"}
-            </h2>
-            <p>
-              {services.find((x) => x.id === service)?.label} cho hành trình
-              tiếp theo của bạn.
-            </p>
+      {showResults && (
+        <section
+          className="catalog-section"
+          id="catalog"
+          aria-labelledby="catalog-title"
+          aria-busy={loading}
+        >
+          <div className="section-heading">
+            <div>
+              <h2 id="catalog-title">
+                {region ? `Khám phá ${region}` : "Tìm một nơi để bắt đầu"}
+              </h2>
+              <p>
+                {services.find((x) => x.id === service)?.label} cho hành trình
+                tiếp theo của bạn.
+              </p>
+            </div>
+            <a href="#search" className="text-link">
+              Thay đổi tìm kiếm <ArrowRight size={18} aria-hidden="true" />
+            </a>
           </div>
-          <a href="#search" className="text-link">
-            Thay đổi tìm kiếm <ArrowRight size={18} aria-hidden="true" />
-          </a>
-        </div>
-        <div className="catalog-toolbar">
-          <div className="filter-links">
-            {services.map(({ id, label }) => (
-              <Link
-                key={id}
-                href={`/?service=${id}${region ? `&region=${encodeURIComponent(region)}` : ""}#catalog`}
-                aria-current={service === id ? "page" : undefined}
-                scroll={false}
-              >
-                {label}
-              </Link>
-            ))}
-          </div>
-          <span className="result-count" role="status">
-            {loading
-              ? "Đang tìm địa điểm…"
-              : result
-                ? `${result.pagination.total.toLocaleString("vi-VN")} địa điểm${stars ? ` · ${stars} sao` : ""}`
-                : "Danh mục tạm gián đoạn"}
-          </span>
-        </div>
-        {loading ? (
-          <div className="place-grid" aria-hidden="true">
-            {[0, 1, 2, 3].map((n) => (
-              <div className="skeleton-card" key={n}>
-                <div />
-                <span />
-                <span />
-              </div>
-            ))}
-          </div>
-        ) : current?.error ? (
-          <div className="empty-state" role="alert">
-            <RefreshCw aria-hidden="true" />
-            <h3>Chưa tải được địa điểm</h3>
-            <p>{current.error}</p>
-            <button
-              className="button secondary"
-              onClick={() => {
-                setState({ endpoint: "" });
-                setRetry((n) => n + 1);
-              }}
-            >
-              Thử lại
-            </button>
-          </div>
-        ) : result && result.data.length > 0 ? (
-          <div className="place-grid">
-            {result.data.map((place) => (
-              <article className="place-card" key={place.id}>
-                <PlaceImage place={place} />
-                <div className="place-body">
-                  <div className="place-meta">
-                    <span>
-                      {place.destinations?.name ?? place.city_raw ?? "Việt Nam"}
-                    </span>
-                    {place.hotel_details?.star_rating ? (
-                      <span>{place.hotel_details.star_rating} sao</span>
-                    ) : null}
-                  </div>
-                  <h3>{place.name}</h3>
-                  <p className="place-address">
-                    <MapPin size={15} aria-hidden="true" />
-                    {place.address_full ?? "Địa chỉ đang được cập nhật"}
-                  </p>
-                  <div className="place-bottom">
-                    <span>Thông tin địa điểm</span>
-                    {place.source_url &&
-                    /^https?:\/\//i.test(place.source_url) ? (
-                      <a
-                        href={place.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Xem nguồn <ExternalLink size={14} aria-hidden="true" />
-                        <span className="sr-only">
-                          {" "}
-                          của {place.name} (mở tab mới)
-                        </span>
-                      </a>
-                    ) : (
-                      <span>Chưa có nguồn liên kết</span>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="empty-state">
-            <Search aria-hidden="true" />
-            <h3>Chưa tìm thấy địa điểm</h3>
-            <p>Thử tên ngắn hơn, có dấu tiếng Việt hoặc chọn khu vực khác.</p>
-            <Link
-              className="button secondary"
-              href={`/?service=${service}#catalog`}
-            >
-              Xóa bộ lọc
-            </Link>
-          </div>
-        )}
-        {result && result.pagination.totalPages > 1 ? (
-          <nav className="pagination" aria-label="Trang kết quả">
-            {page > 1 ? (
-              <Link className="button secondary" href={pageHref(page - 1)}>
-                <ChevronLeft size={18} aria-hidden="true" />
-                Trước
-              </Link>
-            ) : (
-              <span />
-            )}
-            <span>
-              Trang {page} / {result.pagination.totalPages}
+          <div className="catalog-toolbar">
+            <div className="filter-links">
+              {services.map(({ id, label }) => (
+                <Link
+                  key={id}
+                  href={`/?service=${id}${region ? `&region=${encodeURIComponent(region)}` : ""}#catalog`}
+                  aria-current={service === id ? "page" : undefined}
+                  scroll={false}
+                >
+                  {label}
+                </Link>
+              ))}
+            </div>
+            <span className="result-count" role="status">
+              {loading
+                ? "Đang tìm địa điểm…"
+                : result
+                  ? `${result.pagination.total.toLocaleString("vi-VN")} địa điểm${stars ? ` · ${stars} sao` : ""}`
+                  : "Danh mục tạm gián đoạn"}
             </span>
-            {page < result.pagination.totalPages ? (
-              <Link className="button secondary" href={pageHref(page + 1)}>
-                Tiếp
-                <ChevronRight size={18} aria-hidden="true" />
+          </div>
+          {loading ? (
+            <div className="place-grid" aria-hidden="true">
+              {[0, 1, 2, 3].map((n) => (
+                <div className="skeleton-card" key={n}>
+                  <div />
+                  <span />
+                  <span />
+                </div>
+              ))}
+            </div>
+          ) : current?.error ? (
+            <div className="empty-state" role="alert">
+              <RefreshCw aria-hidden="true" />
+              <h3>Chưa tải được địa điểm</h3>
+              <p>{current.error}</p>
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setState({ endpoint: "" });
+                  setRetry((n) => n + 1);
+                }}
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : result && result.data.length > 0 ? (
+            <div className="place-grid">
+              {result.data.map((place) => (
+                <article className="place-card" key={place.id}>
+                  <PlaceImage place={place} />
+                  <div className="place-body">
+                    <div className="place-meta">
+                      <span>
+                        {place.destinations?.name ??
+                          place.city_raw ??
+                          "Việt Nam"}
+                      </span>
+                      {place.hotel_details?.star_rating ? (
+                        <span>{place.hotel_details.star_rating} sao</span>
+                      ) : null}
+                    </div>
+                    <h3>{place.name}</h3>
+                    <p className="place-address">
+                      <MapPin size={15} aria-hidden="true" />
+                      {place.address_full ?? "Địa chỉ đang được cập nhật"}
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <Search aria-hidden="true" />
+              <h3>Chưa tìm thấy địa điểm</h3>
+              <p>Thử tên ngắn hơn, có dấu tiếng Việt hoặc chọn khu vực khác.</p>
+              <Link
+                className="button secondary"
+                href={`/?service=${service}#catalog`}
+              >
+                Xóa bộ lọc
               </Link>
-            ) : (
-              <span />
-            )}
-          </nav>
-        ) : null}
-      </section>
+            </div>
+          )}
+          {result && result.pagination.totalPages > 1 ? (
+            <nav className="pagination" aria-label="Trang kết quả">
+              {page > 1 ? (
+                <Link className="button secondary" href={pageHref(page - 1)}>
+                  <ChevronLeft size={18} aria-hidden="true" />
+                  Trước
+                </Link>
+              ) : (
+                <span />
+              )}
+              <span>
+                Trang {page} / {result.pagination.totalPages}
+              </span>
+              {page < result.pagination.totalPages ? (
+                <Link className="button secondary" href={pageHref(page + 1)}>
+                  Tiếp
+                  <ChevronRight size={18} aria-hidden="true" />
+                </Link>
+              ) : (
+                <span />
+              )}
+            </nav>
+          ) : null}
+        </section>
+      )}
     </div>
   );
 }

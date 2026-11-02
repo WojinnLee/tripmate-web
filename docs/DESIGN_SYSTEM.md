@@ -43,7 +43,7 @@ CSS source of truth: `src/app/globals.css`. All screens inherit these roles; no 
 
 ## Composition and copy deck
 
-- Header: text-only TripMate wordmark without icon or trailing punctuation, Vietnamese/VND indicators, help anchor. Service navigation lives in the search panel; the duplicate header navigation row was removed after browser feedback. Header language uses the 12px secondary-text token and a 15px globe icon.
+- Header: text-only TripMate wordmark without icon or trailing punctuation, Vietnamese/VND indicators, help anchor. Homepage V2 restores compact service/planner navigation as requested; the search panel retains service-specific search controls. Header language uses the 12px secondary-text token and a 15px globe icon.
 - Hero: “Đi gần. Trải nghiệm xa.” / “Tìm nơi nghỉ, quán ngon và điểm khám phá cho chuyến đi Việt Nam của bạn.” One primary search action, white search surface over a Vietnamese landscape.
 - Discovery: “Việt Nam, đi đâu tiếp?” Unequal destination photographs; editorial inspiration, no invented popularity or property counts.
 - Catalog: “Tìm một nơi để bắt đầu” Actual API names, addresses and hotel classification; no fabricated ratings, prices, discount badges or stock.
@@ -60,10 +60,28 @@ Accessibility: Vietnamese document language, one h1, skip link, semantic landmar
 
 ## Data contract
 
-Read `/api/hotels`, `/api/restaurants`, `/api/attractions`; limit=4; `region`, `search`, `stars` (hotels only), `page`. Preserve nulls, do not infer zero prices. API errors are visible and retryable. No mutations. Destination editorial links filter by region and may honestly return no records.
+Read `/api/hotels`, `/api/restaurants`, `/api/attractions`; limit=4; `region`, `search`, `stars` (hotels only), `page`. Preserve nulls, do not infer zero prices. API errors are visible and retryable. Authentication and confirmed planner draft saves use same-origin cookies and X-TripMate-CSRF: 1. Destination editorial links filter by region and may honestly return no records.
 
 ## Quality gates
 
 Run `npx tsc --noEmit`, `npm run lint`, `npm run build`; inspect production at 1440×900, 768×1024, 390×844. Verify image loading, overflow, keyboard access, service switching, URL/history, empty/error/retry and pagination. Record actual outcomes in `docs/FRONTEND_QA.md`.
 
 Final review: see FRONTEND_QA.md. Neutral image scrim also uses `--scrim-dark: rgba(9,25,47,.8)`; gradients are limited to image legibility. Tablet search uses two equal columns, mobile one. Catalog address/locality uses 14px. Local photo credits are linked in the footer.
+
+
+## Homepage V2 visual revision — 2026-11-03
+
+User-supplied Trip.com and Vietnam Tourism screenshots guide composition, not branding. Keep Inter and all existing TripMate color tokens. Section headings stay 24px; card titles 15–16px; planner invitation 36px desktop / 30px mobile; wizard heading 24px / 18px. No promotional claims, prices or reviews are invented.
+
+- Default homepage omits the duplicate four-item search result block. Results appear for submitted searches, region/name/star filters and pagination. Discovery requests 12 records per service once per mount; no duplicated default hotel request.
+- Hotels: four-card horizontal row. Restaurants: compact thumbnail-and-text entries, two rows. Attractions: portrait imagery with a legibility scrim. All rails support native horizontal scrolling and keyboard focus; no redundant arrow controls.
+- Remove source links from catalog and discovery cards. Preserve editorial photograph attribution in the footer. Long names/addresses wrap to two lines; native title reveals full text. Image failures retain neutral fallback text.
+- Remove the repetitive three-item explanation strip; retain the FAQ.
+- Planner invitation is a split copy/photograph panel between hotels and food. One primary CTA opens a native modal with three steps: destinations/dates, preferences/group/budget, review/explicit save. White grouped form surfaces mirror the reference hierarchy; blue marks selection. Persistent bottom actions and an internally scrolling body keep progression accessible on mobile.
+- Planner destination choices are the same three editorial destinations featured on the homepage. They are saved as preferences, not invented place records. No AI itinerary is generated. The review explicitly states that AI is inactive and that saving does not book services.
+- Validation: destination required, dates required and ordered, maximum 90 days, adults 1–100, children 0–100, optional nonnegative VND budget, description capped at 3500 characters. POST /api/trips occurs only on explicit confirmation; errors preserve input and successful submission disables another save.
+- Mobile header keeps wordmark and account action on one row; Vietnamese/VND remain in the footer. Footer service links explicitly submit catalog searches.
+
+## Header feedback update
+
+The latest user feedback supersedes the V2 header navigation: remove the duplicate service row and Help action. Keep locale and person-icon account dropdown. The dropdown uses white surface, soft-blue identity header, 14px rows and 44px minimum targets. Replace place-name search with date inputs; hotel checkout is after check-in. Dates are URL preferences, not Catalog availability filters.
