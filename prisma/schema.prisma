@@ -1,0 +1,220 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+model amenities {
+  id              Int               @id @default(autoincrement())
+  code            String            @unique(map: "uq_amenities_1")
+  name            String            @unique(map: "uq_amenities_2") @db.VarChar(255)
+  place_amenities place_amenities[]
+}
+
+model attraction_categories {
+  id                 Int                  @id @default(autoincrement())
+  code               String               @unique(map: "uq_attraction_categories_1") @db.VarChar(50)
+  name               String               @db.VarChar(255)
+  attraction_details attraction_details[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model attraction_details {
+  place_id              Int                   @id
+  kind                  String                @db.VarChar(20)
+  category_id           Int
+  original_category     String?               @db.VarChar(100)
+  ticket_price          Decimal?              @db.Decimal(14, 2)
+  currency              String?               @db.Char(3)
+  price_is_demo         Boolean
+  wikidata_id           String?               @db.VarChar(30)
+  places                places                @relation(fields: [place_id, kind], references: [id, kind], onDelete: NoAction, onUpdate: NoAction, map: "fk_attraction_details_1")
+  attraction_categories attraction_categories @relation(fields: [category_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_attraction_details_2")
+
+  @@index([place_id, kind], map: "fk_attraction_details_1")
+  @@index([category_id], map: "fk_attraction_details_2")
+  @@unique([place_id, kind])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model data_quality_issues {
+  id         Int    @id @default(autoincrement())
+  place_id   Int
+  field_path String @db.VarChar(255)
+  code       String @db.VarChar(80)
+  severity   String @db.VarChar(10)
+  message    String @db.Text
+  raw_value  Json?
+  places     places @relation(fields: [place_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_data_quality_issues_1")
+
+  @@index([code], map: "ix_data_quality_issues_1")
+  @@index([place_id, severity], map: "ix_data_quality_issues_2")
+}
+
+model data_sources {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique(map: "uq_data_sources_1") @db.VarChar(50)
+  name        String   @db.VarChar(255)
+  base_url    String   @db.Text
+  attribution String?  @db.Text
+  places      places[]
+}
+
+model destinations {
+  id     Int      @id @default(autoincrement())
+  name   String   @db.VarChar(255)
+  slug   String   @unique(map: "uq_destinations_1")
+  places places[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model hotel_details {
+  place_id         Int          @id
+  kind             String       @db.VarChar(20)
+  star_rating      Int?
+  check_in_time    DateTime?    @db.Time(0)
+  check_out_time   DateTime?    @db.Time(0)
+  total_room_count Int?
+  floor_count      Int?
+  places           places       @relation(fields: [place_id, kind], references: [id, kind], onDelete: NoAction, onUpdate: NoAction, map: "fk_hotel_details_1")
+  room_types       room_types[]
+
+  @@index([place_id, kind], map: "fk_hotel_details_1")
+  @@unique([place_id, kind])
+}
+
+model place_amenities {
+  place_id   Int
+  amenity_id Int
+  places     places    @relation(fields: [place_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_place_amenities_1")
+  amenities  amenities @relation(fields: [amenity_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_place_amenities_2")
+
+  @@id([place_id, amenity_id])
+  @@index([amenity_id], map: "fk_place_amenities_2")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model place_contacts {
+  id            Int    @id @default(autoincrement())
+  place_id      Int
+  contact_type  String @db.VarChar(10)
+  value         String @db.VarChar(254)
+  display_value String @db.VarChar(254)
+  places        places @relation(fields: [place_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_place_contacts_1")
+
+  @@unique([place_id, contact_type, value], map: "uq_place_contacts_1")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model place_images {
+  id           Int     @id @default(autoincrement())
+  place_id     Int
+  url          String  @db.Text
+  url_hash     String  @db.Char(64)
+  storage_type String  @db.VarChar(10)
+  is_default   Boolean
+  sort_order   Int
+  places       places  @relation(fields: [place_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_place_images_1")
+
+  @@unique([place_id, url_hash], map: "uq_place_images_1")
+  @@unique([place_id, sort_order], map: "uq_place_images_2")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model places {
+  id                       Int                   @id @default(autoincrement())
+  source_id                Int
+  external_id              String                @db.VarChar(128)
+  kind                     String                @db.VarChar(20)
+  destination_id           Int?
+  destination_origin       String                @db.VarChar(30)
+  name                     String                @db.VarChar(255)
+  slug                     String                @unique(map: "uq_places_1")
+  description              String?               @db.Text
+  description_origin       String                @db.VarChar(20)
+  description_is_generated Boolean
+  address_full             String?               @db.Text
+  address_is_fallback      Boolean
+  city_raw                 String?               @db.VarChar(255)
+  province_raw             String?               @db.VarChar(255)
+  district_raw             String?               @db.VarChar(255)
+  latitude                 Decimal?              @db.Decimal(10, 7)
+  longitude                Decimal?              @db.Decimal(10, 7)
+  website                  String?               @db.Text
+  opening_hours            String?               @db.Text
+  opening_hours_format     String?               @db.VarChar(20)
+  opening_hours_origin     String                @db.VarChar(20)
+  opening_hours_is_demo    Boolean
+  source_rating            Decimal?              @db.Decimal(5, 2)
+  source_rating_scale      Decimal?              @db.Decimal(5, 2)
+  source_review_count      Int?
+  source_url               String                @db.Text
+  crawled_at               DateTime
+  attraction_details       attraction_details?
+  data_quality_issues      data_quality_issues[]
+  hotel_details            hotel_details?
+  place_amenities          place_amenities[]
+  place_contacts           place_contacts[]
+  place_images             place_images[]
+  data_sources             data_sources          @relation(fields: [source_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_places_1")
+  destinations             destinations?         @relation(fields: [destination_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_places_2")
+  restaurant_details       restaurant_details?
+
+  @@unique([source_id, kind, external_id], map: "uq_places_2")
+  @@unique([id, kind], map: "uq_places_3")
+  @@index([destination_id], map: "fk_places_2")
+  @@index([kind, destination_id], map: "ix_places_1")
+  @@index([name], map: "ix_places_2")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model restaurant_details {
+  place_id                Int      @id
+  kind                    String   @db.VarChar(20)
+  cuisine_text            String?  @db.VarChar(255)
+  average_cost_per_person Decimal? @db.Decimal(14, 2)
+  currency                String?  @db.Char(3)
+  places                  places   @relation(fields: [place_id, kind], references: [id, kind], onDelete: NoAction, onUpdate: NoAction, map: "fk_restaurant_details_1")
+
+  @@index([place_id, kind], map: "fk_restaurant_details_1")
+  @@unique([place_id, kind])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model room_images {
+  id           Int        @id @default(autoincrement())
+  room_type_id Int
+  url          String     @db.Text
+  url_hash     String     @db.Char(64)
+  storage_type String     @db.VarChar(10)
+  is_default   Boolean
+  sort_order   Int
+  room_types   room_types @relation(fields: [room_type_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_room_images_1")
+
+  @@unique([room_type_id, url_hash], map: "uq_room_images_1")
+  @@unique([room_type_id, sort_order], map: "uq_room_images_2")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model room_types {
+  id              Int           @id @default(autoincrement())
+  hotel_id        Int
+  external_id     String?       @db.VarChar(128)
+  name            String        @db.VarChar(255)
+  slug            String        @unique(map: "uq_room_types_1")
+  area_m2         Decimal?      @db.Decimal(10, 2)
+  max_adults      Int?
+  max_children    Int?
+  bed_type        String?       @db.VarChar(255)
+  view            String?       @db.VarChar(255)
+  reference_price Decimal?      @db.Decimal(14, 2)
+  currency        String?       @db.Char(3)
+  price_is_demo   Boolean
+  room_images     room_images[]
+  hotel_details   hotel_details @relation(fields: [hotel_id], references: [place_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_room_types_1")
+
+  @@unique([hotel_id, name], map: "uq_room_types_2")
+}
