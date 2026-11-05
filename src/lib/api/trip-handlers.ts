@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { createTripSchema } from "@/lib/validations/planner";
 import { body, endpoint } from "./endpoint";
 import { pathId, pageInput, pageResponse } from "./business-handlers";
 import * as v from "@/lib/validations/business";
 import * as trip from "@/services/trip.service";
 
-export const tripsPost = endpoint("user", async (r, _p, a) => trip.createTrip(a, await body(r, v.tripSchema)), 201);
+export const tripsPost = endpoint("user", async (r, _p, a) => { const input = await body(r, createTripSchema); return "itinerary" in input ? trip.createPlannedTrip(a, input) : trip.createTrip(a, input); }, 201);
 export const tripsGet = endpoint("user", async (r, _p, a) => { const page = pageInput(r); return pageResponse(await trip.listTrips(a, page.skip, page.limit), { page: page.page, limit: page.limit }); });
 export const tripGet = endpoint("user", async (_r, p, a) => trip.getTrip(a, pathId(p)));
 export const tripPatch = endpoint("user", async (r, p, a) => trip.updateTrip(a, pathId(p), await body(r, v.tripPatchSchema)));

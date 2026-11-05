@@ -3,7 +3,7 @@ import { TripPlannerWizard } from "@/components/trip-planner-wizard";
 import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
-import { ArrowUpRight, Compass, MapPin } from "lucide-react";
+import { Icon } from "@/components/ui/icon";
 import { Catalog } from "@/components/catalog";
 const destinations = [
   {
@@ -41,7 +41,8 @@ export default function Home() {
             <br className="desktop-break" /> cho chuyến đi Việt Nam của bạn.
           </p>
           <span className="hero-location">
-            <MapPin size={16} aria-hidden="true" /> Vịnh Hạ Long, Quảng Ninh
+            <Icon name="place" size={18} aria-hidden="true" /> Vịnh Hạ Long,
+            Quảng Ninh
           </span>
         </div>
       </section>
@@ -64,7 +65,8 @@ export default function Home() {
                 <p>Một chút cảm hứng cho hành trình của bạn.</p>
               </div>
               <span className="section-note">
-                <Compass size={18} aria-hidden="true" /> Khám phá theo điểm đến
+                <Icon name="explore" size={18} aria-hidden="true" /> Khám phá
+                theo điểm đến
               </span>
             </div>
             <div className="destination-grid">
@@ -89,10 +91,10 @@ export default function Home() {
                     <span>{d.note}</span>
                     <h3>{d.name}</h3>
                   </div>
-                  <ArrowUpRight
-                    aria-hidden="true"
+                  <Icon
+                    name="external"
                     className="destination-arrow"
-                    size={24}
+                    size={18}
                   />
                 </Link>
               ))}
@@ -140,17 +142,28 @@ export default function Home() {
           <details>
             <summary>Kết quả tìm kiếm có nghĩa là còn chỗ không?</summary>
             <p>
-              Không. Danh mục cung cấp thông tin địa điểm, chưa xác nhận phòng,
-              bàn hoặc vé còn trống. Giá và tình trạng còn chỗ cần được kiểm tra
-              theo ngày trước khi đặt.
+              Khi chọn đủ ngày và số lượng, TripMate kiểm tra còn chỗ cho các
+              địa điểm đang hiển thị. Kết quả chỉ đúng tại lúc kiểm tra, chưa
+              giữ phòng, bàn hoặc vé. Sức chứa phòng theo người lớn và trẻ em
+              được kiểm tra từ cấu hình từng loại phòng.
             </p>
           </details>
           <details>
             <summary>Tôi đã có thể đặt dịch vụ trên trang này chưa?</summary>
             <p>
-              Trang này hiện hỗ trợ khám phá danh mục. Giao diện đặt dịch vụ và
-              quản lý chuyến đi sẽ được bổ sung sau. Bạn chưa thực hiện giao
-              dịch hay thanh toán khi tìm kiếm tại đây.
+              Mở chi tiết khách sạn, nhà hàng hoặc điểm tham quan để kiểm tra
+              còn chỗ, chọn dịch vụ và xác nhận đặt sau khi đăng nhập. Bạn có thể
+              xem chi tiết và hủy đơn theo điều kiện trong mục Đơn của tôi.
+              Lưu lịch trình riêng không tạo booking hay thanh toán.
+            </p>
+          </details>
+          <details>
+            <summary>Lịch trình có dùng AI và đảm bảo ngân sách không?</summary>
+            <p>
+              Hiện gợi ý dựa trên địa điểm trong dữ liệu TripMate, chưa dùng
+              Gemini. Chi phí từ cấu hình hoặc dự toán bạn nhập; các mục thiếu
+              giá được đánh dấu. Chưa đủ giá thì chưa thể xác nhận tổng chuyến
+              đi nằm trong ngân sách.
             </p>
           </details>
         </div>

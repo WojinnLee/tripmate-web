@@ -1,6 +1,6 @@
 import { AccountMenu } from "./account-menu";
 import Link from "next/link";
-import { Globe2 } from "lucide-react";
+import { Icon } from "@/components/ui/icon";
 export function Brand() {
   return (
     <Link href="/" className="brand" aria-label="TripMate — Trang chủ">
@@ -21,7 +21,7 @@ export function SiteHeader() {
         <span className="brand-caption">Bạn đồng hành trên mọi chuyến đi</span>
         <div className="header-utilities">
           <span className="locale">
-            <Globe2 size={15} aria-hidden="true" /> Tiếng Việt{" "}
+            <Icon name="language" size={18} aria-hidden="true" /> Tiếng Việt{" "}
             <span className="currency">VND</span>
           </span>
 
@@ -60,7 +60,8 @@ export function SiteFooter() {
         <div className="footer-locale">
           <h2>Dành cho hành trình của bạn</h2>
           <span>
-            <Globe2 size={18} aria-hidden="true" /> Tiếng Việt · VND
+            <Icon name="language" size={18} aria-hidden="true" /> Tiếng Việt ·
+            VND
           </span>
           <p>
             Thông tin đặt chỗ được xác nhận

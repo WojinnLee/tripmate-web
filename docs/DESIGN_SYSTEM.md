@@ -85,3 +85,7 @@ User-supplied Trip.com and Vietnam Tourism screenshots guide composition, not br
 ## Header feedback update
 
 The latest user feedback supersedes the V2 header navigation: remove the duplicate service row and Help action. Keep locale and person-icon account dropdown. The dropdown uses white surface, soft-blue identity header, 14px rows and 44px minimum targets. Replace place-name search with date inputs; hotel checkout is after check-in. Dates are URL preferences, not Catalog availability filters.
+
+## Homepage V3 — behavior update, 2026-11-03
+
+V3 supersedes earlier statements that auth/planning/availability are inactive. Keep the existing TripMate palette, Inter, Hạ Long hero, discovery rails and composition. Extend existing white dialogs for real email/password authentication, account read/update and four-step planning. Remove unimplemented social login actions. Search adds name, dates and quantity controls in wrapping rows; date-specific availability appears on four visible catalog cards, with at most two requests in flight. Missing prices and insufficient data are explicit; no booking CTA until the flow exists. Planner labels rule-based output “Gợi ý từ dữ liệu TripMate”, keeps unknown cost distinct from zero, and allows editing before atomic save. Native dialogs, visible labels, keyboard focus and 44px actions remain the interaction baseline. See HOMEPAGE_V3_REPORT.md for current limits and test evidence.

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import { SiteHeader, SiteFooter } from "@/components/site-shell";
 import "./globals.css";
+import { SessionProvider } from "@/components/session-provider";
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin", "vietnamese"],
@@ -16,9 +17,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="vi" className={inter.variable}>
       <body>
-        <SiteHeader />
-        {children}
-        <SiteFooter />
+        <SessionProvider>
+          <SiteHeader />
+          {children}
+          <SiteFooter />
+        </SessionProvider>
       </body>
     </html>
   );

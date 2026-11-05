@@ -30,20 +30,24 @@ export function futureDate(value: string, minute?: number) {
   const today = `${get("year")}-${get("month")}-${get("day")}`;
   if (value < today || (value === today && minute !== undefined && minute <= Number(get("hour")) * 60 + Number(get("minute")))) throw new InvalidInputError("Không thể đặt dịch vụ trong quá khứ (giờ Việt Nam)");
 }
-export const hotelQuery = z.strictObject({ checkIn: date, checkOut: date, quantity: z.coerce.number().int().min(1).max(100).default(1) });
+const guestPair = (value: { adults?: number; children?: number }) => (value.adults === undefined) === (value.children === undefined);
+const guestPairMessage = { message: "Cần gửi đồng thời số người lớn và trẻ em", path: ["adults"] };
+const expectedQuote = z.string().regex(/^[a-f0-9]{64}$/).optional();
+export const hotelQuery = z.strictObject({ checkIn: date, checkOut: date, quantity: z.coerce.number().int().min(1).max(100).default(1), adults: z.coerce.number().int().min(1).max(1000).optional(), children: z.coerce.number().int().min(0).max(1000).optional() }).refine(guestPair, guestPairMessage);
 export const restaurantQuery = z.strictObject({ date, startTime: time, endTime: time, guestCount: z.coerce.number().int().min(1).max(1000) });
 export const ticketQuery = z.strictObject({ date, quantity: z.coerce.number().int().min(1).max(1000).default(1), ticketTypeId: z.coerce.number().int().positive().optional() });
 export const bookingSchema = z.strictObject({
   contactName: z.string().trim().min(1).max(120), contactEmail: email, contactPhone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/),
+  expectedTotal: money.optional(),
   items: z.array(z.discriminatedUnion("serviceType", [
-    z.strictObject({ serviceType: z.literal("HOTEL"), placeId: id, roomTypeId: id, checkIn: date, checkOut: date, quantity: z.number().int().min(1).max(100) }),
-    z.strictObject({ serviceType: z.literal("RESTAURANT"), placeId: id, tableId: id, date, startTime: time, endTime: time, guestCount: quantity }),
-    z.strictObject({ serviceType: z.literal("ATTRACTION"), placeId: id, ticketTypeId: id, date, quantity }),
+    z.strictObject({ serviceType: z.literal("HOTEL"), placeId: id, roomTypeId: id, checkIn: date, checkOut: date, quantity: z.number().int().min(1).max(100), adults: z.number().int().min(1).max(1000).optional(), children: z.number().int().min(0).max(1000).optional(), expectedQuote }).refine(guestPair, guestPairMessage),
+    z.strictObject({ serviceType: z.literal("RESTAURANT"), placeId: id, tableId: id, date, startTime: time, endTime: time, guestCount: quantity, expectedQuote }),
+    z.strictObject({ serviceType: z.literal("ATTRACTION"), placeId: id, ticketTypeId: id, date, quantity, expectedQuote }),
   ])).min(1).max(10),
 });
 export type BookingInput = z.infer<typeof bookingSchema>;
 export const profileSchema = z.strictObject({ fullName: z.string().trim().min(1).max(120).optional(), phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/).nullable().optional(), avatarUrl: z.url().max(2048).refine(s => s.startsWith("https://"), "URL phải dùng HTTPS").nullable().optional() }).refine(v => Object.keys(v).length > 0);
-export const registerSchema = z.strictObject({ email, password: z.string().min(12).max(128), fullName: z.string().trim().min(1).max(120) });
+export const registerSchema = z.strictObject({ email, password: z.string().min(8).max(12), fullName: z.string().trim().min(1).max(120).default("Thành viên TripMate") });
 export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
 export const tripSchema = z.strictObject({ title: text, description: note.nullable().optional(), destinationId: id.nullable().optional(), startDate: date, endDate: date, estimatedBudget: money.default("0"), currency, status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).default("DRAFT") });
 export const tripPatchSchema = tripSchema.partial().extend({ estimatedBudget: money.optional(), currency: z.literal("VND").optional(), status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).optional() }).refine(v => Object.keys(v).length > 0);

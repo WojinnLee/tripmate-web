@@ -1,36 +1,308 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { AuthEntry } from "./auth-entry";
-import {
-  UserRound,
-  LogIn,
-  UserPlus,
-  Map,
-  ChevronDown,
-  LogOut,
-} from "lucide-react";
-type User = { full_name: string; email: string; role: string };
+import { useSession, type SessionUser } from "./session-provider";
+import { api, messageOf, RequestError } from "@/lib/client-api";
+import { Icon } from "@/components/ui/icon";
+import Link from "next/link";
+const statuses: Record<string, string> = {
+  PENDING: "Chờ xử lý",
+  CONFIRMED: "Đã xác nhận",
+  CANCELLED: "Đã hủy",
+  COMPLETED: "Hoàn tất",
+  PAID: "Đã thanh toán",
+  FAILED: "Thất bại",
+  REFUNDED: "Đã hoàn tiền",
+  DRAFT: "Bản nháp",
+  PLANNED: "Đã lên kế hoạch",
+};
+type Row = {
+  id: number;
+  title?: string;
+  booking_code?: string;
+  status: string;
+  total_amount?: string;
+  start_date?: string;
+  end_date?: string;
+  payments?: { id: number; status: string }[];
+};
+type TripDetail = {
+  title: string;
+  days: {
+    id: number;
+    trip_date: string;
+    items: { id: number; title: string; note: string | null }[];
+  }[];
+};
+function AccountPanel({ mode, onNavigate }: { mode: string; onNavigate: () => void }) {
+  const { user, setUser } = useSession();
+  const [rows, setRows] = useState<Row[]>([]),
+    [profile, setProfile] = useState<SessionUser | null>(null),
+    [detail, setDetail] = useState<TripDetail | null>(null);
+  const [dashboard, setDashboard] = useState<{
+    users: number;
+    bookings: number;
+  } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState(""),
+    [loading, setLoading] = useState(true),
+    [busy, setBusy] = useState(false),
+    [page, setPage] = useState(1),
+    [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const path =
+      mode === "account"
+        ? "/api/users/me"
+        : mode === "admin"
+          ? "/api/admin/dashboard"
+          : `/api/${mode}?limit=10&page=${page}`;
+    const options = { signal: controller.signal };
+    const load =
+      mode === "account"
+        ? api<SessionUser>(path, options).then(setProfile)
+        : mode === "admin"
+          ? api<{ users: number; bookings: number }>(path, options).then(
+              setDashboard,
+            )
+          : api<Row[]>(path, options).then(setRows);
+    load
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setError(messageOf(e));
+          if (e instanceof RequestError && e.status === 401) setUser(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [mode, page, retry, setUser]);
+  const reload = () => {
+    setError("");
+    setLoading(true);
+    setRetry((n) => n + 1);
+  };
+  if (!user)
+    return (
+      <p role="status">
+        Phiên đăng nhập đã hết hạn. Đóng cửa sổ và đăng nhập lại.
+      </p>
+    );
+  return (
+    <div className="account-panel">
+      <h2>
+        {
+          {
+            account: "Thông tin cá nhân",
+            bookings: "Đơn đặt dịch vụ của tôi",
+            trips: "Chuyến đi của tôi",
+            admin: "Quản trị hệ thống",
+          }[mode]
+        }
+      </h2>
+      {notice && <p role="status">{notice}</p>}
+      {loading ? (
+        <p role="status">Đang tải…</p>
+      ) : error ? (
+        <>
+          <p role="alert">{error}</p>
+          <button className="button secondary" onClick={reload}>
+            Thử lại
+          </button>
+        </>
+      ) : (
+        <>
+          {mode === "account" && profile && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (busy) return;
+                setBusy(true);
+                const data = new FormData(e.currentTarget);
+                try {
+                  const updated = await api<SessionUser>("/api/users/me", {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                      fullName: data.get("fullName"),
+                      phone: data.get("phone") || null,
+                    }),
+                  });
+                  setProfile(updated);
+                  setUser(updated);
+                  setError("");
+                  setNotice("Đã cập nhật thông tin cá nhân.");
+                } catch (e) {
+                  setError(messageOf(e));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <p>{profile.email}</p>
+              <label>
+                Họ tên
+                <input
+                  name="fullName"
+                  autoComplete="name"
+                  required
+                  maxLength={120}
+                  defaultValue={profile.full_name}
+                />
+              </label>
+              <label>
+                Số điện thoại
+                <input
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel"
+                  pattern="[+]?[0-9 \(\)\-]{6,30}"
+                  defaultValue={profile.phone ?? ""}
+                />
+              </label>
+              <button className="button primary" disabled={busy}>
+                {busy ? "Đang lưu…" : "Lưu thông tin"}
+              </button>
+            </form>
+          )}
+          {dashboard && (
+            <p>
+              {dashboard.users} tài khoản · {dashboard.bookings} đơn đặt dịch
+              vụ. Đây là tổng quan hệ thống; các công cụ chỉnh sửa quản trị sẽ
+              được bổ sung sau.
+            </p>
+          )}
+          {(mode === "bookings" || mode === "trips") && (
+            <>
+              {mode === "bookings" && <p><Link className="text-link" href="/bookings" onClick={onNavigate}>Mở trang quản lý đơn</Link></p>}
+              {!rows.length && (
+                <p>
+                  Bạn chưa có{" "}
+                  {mode === "trips" ? "chuyến đi" : "đơn đặt dịch vụ"} trên
+                  trang này.
+                </p>
+              )}
+              {rows.map((row) => (
+                <article className="account-record" key={row.id}>
+                  <h3>{row.title ?? row.booking_code}</h3>
+                  <p>Trạng thái: {statuses[row.status] ?? row.status}</p>
+                  {row.start_date && (
+                    <p>
+                      {row.start_date.slice(0, 10)} —{" "}
+                      {row.end_date?.slice(0, 10)}
+                    </p>
+                  )}
+                  {row.total_amount != null && (
+                    <p>
+                      {Number(row.total_amount).toLocaleString("vi-VN")} VND
+                    </p>
+                  )}
+                  {row.payments && (
+                    <p>
+                      Thanh toán:{" "}
+                      {row.payments.length
+                        ? row.payments
+                            .map((p) =>
+                              p.status === "PENDING"
+                                ? "Chờ thanh toán"
+                                : (statuses[p.status] ?? p.status),
+                            )
+                            .join(" · ")
+                        : "Chưa có thanh toán"}
+                    </p>
+                  )}
+                  {mode === "trips" && (
+                    <button
+                      className="button secondary"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          setDetail(
+                            await api<TripDetail>(`/api/trips/${row.id}`),
+                          );
+                        } catch (e) {
+                          setError(messageOf(e));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Xem lịch trình
+                    </button>
+                  )}
+                  {mode === "bookings" && <Link className="button secondary" href={`/bookings/${row.id}`} onClick={onNavigate}>Xem chi tiết đơn</Link>}
+                </article>
+              ))}
+              <div className="panel-actions">
+                <button
+                  className="button secondary"
+                  disabled={page === 1}
+                  onClick={() => {
+                    setLoading(true);
+                    setPage((p) => p - 1);
+                  }}
+                >
+                  Trước
+                </button>
+                <span>Trang {page}</span>
+                <button
+                  className="button secondary"
+                  disabled={rows.length < 10}
+                  onClick={() => {
+                    setLoading(true);
+                    setPage((p) => p + 1);
+                  }}
+                >
+                  Tiếp
+                </button>
+              </div>
+              {detail && (
+                <section className="account-record">
+                  <h3>{detail.title}</h3>
+                  {detail.days.map((d) => (
+                    <div key={d.id}>
+                      <h4>{d.trip_date.slice(0, 10)}</h4>
+                      {d.items.length ? (
+                        d.items.map((i) => (
+                          <p key={i.id}>
+                            {i.title} — {i.note}
+                          </p>
+                        ))
+                      ) : (
+                        <p>Chưa có hoạt động.</p>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 export function AccountMenu() {
-  const [user, setUser] = useState<User | null>(null),
-    [mode, setMode] = useState(""),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [expanded, setExpanded] = useState(false);
+  const { user, setUser } = useSession();
+  const [mode, setMode] = useState(""),
+    [expanded, setExpanded] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null),
+    root = useRef<HTMLDivElement>(null),
+    trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!expanded) return;
-    function outside(e: PointerEvent) {
+    const outside = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setExpanded(false);
-    }
-    function key(e: KeyboardEvent) {
+    };
+    const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setExpanded(false);
         trigger.current?.focus();
       }
-    }
+    };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
     return () => {
@@ -38,14 +310,6 @@ export function AccountMenu() {
       document.removeEventListener("keydown", key);
     };
   }, [expanded]);
-  useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((b) => {
-        if (b.success) setUser(b.data);
-      })
-      .catch(() => {});
-  }, []);
   function open(next: string) {
     setExpanded(false);
     setMode(next);
@@ -63,13 +327,13 @@ export function AccountMenu() {
       >
         <button
           ref={trigger}
-          className="account-trigger"
-          aria-label="Tài khoản"
+          className={user ? "account-trigger" : "account-login-button"}
+          aria-label={user ? "Tài khoản" : "Đăng nhập / Đăng ký"}
           aria-expanded={expanded}
           aria-controls="account-dropdown"
-          onClick={() => setExpanded((x) => !x)}
+          onClick={() => (user ? setExpanded((v) => !v) : open("login"))}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
+            if (user && e.key === "ArrowDown") {
               e.preventDefault();
               setExpanded(true);
               requestAnimationFrame(() =>
@@ -80,12 +344,18 @@ export function AccountMenu() {
             }
           }}
         >
-          <span className="account-avatar">
-            <UserRound size={21} aria-hidden="true" />
-          </span>
-          <ChevronDown size={13} aria-hidden="true" />
+          {user ? (
+            <>
+              <span className="account-avatar">
+                <Icon name="account" size={22} aria-hidden="true" />
+              </span>
+              <Icon name="expand" size={18} aria-hidden="true" />
+            </>
+          ) : (
+            "Đăng nhập / Đăng ký"
+          )}
         </button>
-        {expanded && (
+        {expanded && user && (
           <nav
             id="account-dropdown"
             className="account-dropdown"
@@ -93,7 +363,7 @@ export function AccountMenu() {
           >
             <div className="account-summary">
               <span className="account-avatar">
-                <UserRound size={22} />
+                <Icon name="account" size={22} />
               </span>
               <div>
                 <strong>{user?.full_name ?? "Chào mừng đến TripMate"}</strong>
@@ -101,111 +371,75 @@ export function AccountMenu() {
               </div>
             </div>
             {user ? (
-              <button onClick={() => open("account")}>
-                <UserRound size={17} />
-                Thông tin tài khoản
-              </button>
-            ) : (
               <>
-                <button onClick={() => open("login")}>
-                  <LogIn size={17} />
-                  Đăng nhập
+                <button onClick={() => open("account")}>
+                  Thông tin cá nhân
                 </button>
-                <button onClick={() => open("register")}>
-                  <UserPlus size={17} />
-                  Tạo tài khoản
+                <button onClick={() => open("bookings")}>
+                  Đơn đặt dịch vụ của tôi
+                </button>
+                <button onClick={() => open("trips")}>Chuyến đi của tôi</button>
+                {user.role === "ADMIN" && (
+                  <button onClick={() => open("admin")}>
+                    Quản trị hệ thống
+                  </button>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api("/api/auth/logout", { method: "POST" });
+                      setUser(null);
+                      setExpanded(false);
+                    } catch (e) {
+                      setError(messageOf(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {busy ? "Đang đăng xuất…" : "Đăng xuất"}
                 </button>
               </>
+            ) : (
+              <>
+                <button onClick={() => open("login")}>Đăng nhập</button>
+                <button onClick={() => open("register")}>Đăng ký</button>
+              </>
             )}
-            <a href="#planner" onClick={() => setExpanded(false)}>
-              <Map size={17} />
-              Lập kế hoạch chuyến đi
-            </a>
-            {user && (
-              <button
-                className="account-signout"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    const r = await fetch("/api/auth/logout", {
-                      method: "POST",
-                      headers: { "X-TripMate-CSRF": "1" },
-                    });
-                    if (!r.ok) throw Error();
-                    setUser(null);
-                    setExpanded(false);
-                  } catch {
-                    setError("Không thể đăng xuất. Hãy thử lại.");
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <LogOut size={17} />
-                {busy ? "Đang đăng xuất…" : "Đăng xuất"}
-              </button>
-            )}
-            {error && <p role="status">{error}</p>}
+            {error && <p role="alert">{error}</p>}
           </nav>
         )}
       </div>
       <dialog
         ref={dialog}
-        className={`tm-dialog ${mode !== "account" ? "auth-dialog" : ""}`}
-        aria-label={
-          mode === "register"
-            ? "Đăng ký"
-            : mode === "account"
-              ? "Tài khoản"
-              : "Đăng nhập"
-        }
+        className={`tm-dialog ${["login", "register"].includes(mode) ? "auth-dialog" : ""}`}
+        aria-label="Tài khoản TripMate"
+        onClose={() => {
+          setMode("");
+          trigger.current?.focus();
+        }}
         onClick={(e) => {
           if (e.target === e.currentTarget) dialog.current?.close();
         }}
       >
-        {mode === "account" ? (
-          <>
-            <button
-              className="button secondary"
-              onClick={() => dialog.current?.close()}
-            >
-              Đóng
-            </button>
-            <h2>Tài khoản</h2>
-            <p>{user?.full_name}</p>
-            <p>{user?.email}</p>
-            <p>Thông tin cá nhân · {user?.role}</p>
-            <Link href="#planner" onClick={() => dialog.current?.close()}>
-              Lập chuyến đi
-            </Link>
-            <button
-              className="button secondary"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const r = await fetch("/api/auth/logout", {
-                    method: "POST",
-                    headers: { "X-TripMate-CSRF": "1" },
-                  });
-                  if (!r.ok) throw Error("Đăng xuất thất bại");
-                  setUser(null);
-                  dialog.current?.close();
-                } catch {
-                  setError("Không thể đăng xuất. Hãy thử lại.");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Đăng xuất
-            </button>
-          </>
+        {["login", "register"].includes(mode) ? (
+          <AuthEntry key={mode} onClose={() => dialog.current?.close()} />
         ) : (
-          <AuthEntry onClose={() => dialog.current?.close()} />
+          mode && (
+            <>
+              <button
+                className="icon-button"
+                aria-label="Đóng tài khoản"
+                onClick={() => dialog.current?.close()}
+              >
+                <Icon name="close" size={20} />
+              </button>
+              <AccountPanel key={`${mode}:${user?.id}`} mode={mode} onNavigate={() => dialog.current?.close()} />
+            </>
+          )
         )}
-        <p role="status">{error}</p>
       </dialog>
     </>
   );

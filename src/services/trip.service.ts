@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { plannedTripSchema } from "@/lib/validations/planner";
+import { futureDate } from "@/lib/validations/business";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError, conflict, requireFound } from "@/lib/api/errors";
@@ -55,7 +58,7 @@ export function updateTrip(actor: Actor, id: number, input: z.infer<typeof tripP
       await tx.trip_days.updateMany({ where: { trip_id: id }, data: { day_number: { increment: 100000 } } });
       for (const day of days) await tx.trip_days.update({ where: { id: day.id }, data: { day_number: dayNumber(dbDate(start), day.trip_date) } });
     }
-    return tx.trips.update({ where: { id }, data: { title: input.title, description: input.description, destination_id: input.destinationId, start_date: dbDate(start), end_date: dbDate(end), estimated_budget: input.estimatedBudget, currency: input.currency, status: input.status } });
+    return tx.trips.update({ where: { id }, data: { title: input.title, description: preserveReceipt(trip.description, input.description), destination_id: input.destinationId, start_date: dbDate(start), end_date: dbDate(end), estimated_budget: input.estimatedBudget, currency: input.currency, status: input.status } });
   });
 }
 export function deleteTrip(actor: Actor, id: number) {
@@ -154,5 +157,47 @@ export function linkBooking(actor: Actor, id: number, bookingId: number, remove 
     if (remove) { await tx.trip_bookings.deleteMany({ where: { trip_id: id, booking_id: bookingId } }); return { deleted: true }; }
     if (booking.status === "CANCELLED" || booking.currency !== trip.currency || !bookingFits(booking.items, trip.start_date, trip.end_date)) conflict("Booking không phù hợp với chuyến đi");
     return tx.trip_bookings.upsert({ where: { trip_id_booking_id: { trip_id: id, booking_id: bookingId } }, create: { trip_id: id, booking_id: bookingId }, update: {} });
+  });
+}
+
+// No schema change: a reserved first description line holds the durable request receipt.
+// All description patches preserve it; caller cannot replace this line.
+const receiptPattern = /^\[TripMate-request:([a-f0-9-]{36}):([a-f0-9]{64})\]\n/;
+function preserveReceipt(previous: string | null, next: string | null | undefined) {
+  if (next === undefined) return undefined;
+  const receipt = previous?.match(receiptPattern)?.[0] ?? "";
+  return receipt + (next ?? "").replace(receiptPattern, "");
+}
+export function createPlannedTrip(actor: Actor, input: z.infer<typeof plannedTripSchema>) {
+  const dates = datesBetween(input.startDate, input.endDate, true, 14);
+  if (input.itinerary.length !== dates.length || input.itinerary.some((day, index) => day.date !== dateString(dates[index]))) conflict("Lịch trình phải có đủ ngày, đúng thứ tự trong chuyến đi");
+  if (!input.itinerary.some(day => day.items.length)) conflict("Cần ít nhất một hoạt động để lưu lịch trình");
+  const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  const prefix = `[TripMate-request:${input.requestId}:`;
+  const receipt = `${prefix}${requestHash}]\n`;
+  return transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${actor.id} FOR UPDATE`;
+    const user = requireFound(await tx.users.findUnique({ where: { id: actor.id }, select: { status: true } }));
+    if (user.status !== "ACTIVE") throw new ApiError(403, "FORBIDDEN", "Tài khoản đã bị vô hiệu hóa");
+    const previous = await tx.trips.findFirst({ where: { owner_id: actor.id, description: { startsWith: prefix } }, include: { days: { include: { items: true } } } });
+    if (previous) {
+      if (!previous.description?.startsWith(receipt)) conflict("Yêu cầu lưu đã được dùng với nội dung khác");
+      return previous;
+    }
+    futureDate(input.startDate);
+    await validDestination(tx, input.destinationId);
+    const ids = [...new Set(input.itinerary.flatMap(day => day.items.map(item => item.placeId)))];
+    const count = await tx.places.count({ where: { id: { in: ids }, destination_id: input.destinationId } });
+    if (count !== ids.length) conflict("Địa điểm không tồn tại hoặc không thuộc điểm đến đã chọn");
+    return tx.trips.create({ data: {
+      owner_id: actor.id, title: input.title, description: receipt + (input.description ?? "").replace(receiptPattern, ""), destination_id: input.destinationId,
+      start_date: dbDate(input.startDate), end_date: dbDate(input.endDate), estimated_budget: input.estimatedBudget, currency: "VND", status: "DRAFT",
+      members: { create: { user_id: actor.id, role: "OWNER" } },
+      days: { create: input.itinerary.map((day, i) => ({ trip_date: dbDate(day.date), day_number: i + 1,
+        items: { create: day.items.map((item, order) => ({ place_id: item.placeId, title: item.title,
+          note: item.note + (item.estimatedCost === null ? "\n[Chưa có dự toán; chưa bao gồm trong tổng chi phí.]" : "\n[Dự toán do người dùng xác nhận, không phải giá booking.]"),
+          start_minute: item.startTime, end_minute: item.endTime, sort_order: order, estimated_cost: item.estimatedCost ?? "0" })) }
+      })) }
+    }, include: { days: { include: { items: true }, orderBy: { day_number: "asc" } } } });
   });
 }

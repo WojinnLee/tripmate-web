@@ -1,5 +1,15 @@
 # TripMate — Travel Booking and Trip Planning System
 
+## Đặt dịch vụ và quản lý đơn — 05/11/2026
+
+Từ danh mục hoặc dải khám phá, chọn **Xem chi tiết và đặt** để mở `/services/hotels/:id`, `/services/restaurants/:id` hoặc `/services/attractions/:id`. Chọn ngày/số lượng, kiểm tra còn chỗ, chọn phòng/bàn/vé, nhập liên hệ, xem lại giá và điều kiện hủy, đăng nhập rồi xác nhận. Thành công chuyển đến `/bookings/:id`; `/bookings` và menu tài khoản cho phép xem danh sách/chi tiết, lịch sử và hủy đơn hợp lệ. Trạng thái đơn tách biệt thanh toán; không tạo giao dịch thanh toán trong luồng này.
+
+Tận dụng API booking/availability hiện có, không thêm schema/migration. Bổ sung kiểm tra sức chứa phòng theo `max_adults/max_children`, quote token phát hiện giá đổi (kể cả giá từng đêm đổi nhưng tổng không đổi), và metadata hạn hủy từ server. Retry giữ cùng body/idempotency key, kể cả khi cần đăng nhập lại; không đổi tài khoản để gửi lại yêu cầu chưa rõ kết quả. Bản nhập/yêu cầu chưa lưu chỉ được giữ trong trang hiện tại; sau refresh cần kiểm tra danh sách đơn trước khi tạo yêu cầu mới.
+
+Không chạy `02_booking_demo_optional.sql` hoặc seed thêm vào database đang dùng. Kiểm tra chỉ đọc ngày 05/11 ghi nhận 287 loại phòng, 1 loại có bảng giá, 30 dòng tồn phòng, 1 bàn, 700 lịch nhà hàng, 100 loại vé và 30 dòng tồn vé. Những địa điểm/ngày chưa đủ cấu hình hiển thị chưa mở bán/chưa có lịch; giá tham khảo không dùng thay giá đặt. Khi có đủ giá/tồn theo ngày hoặc bàn/lịch, luồng đặt hoạt động ngay, không cần chạy file 02 để sử dụng tính năng.
+
+Quy tắc giá/hủy ở [BOOKING_RULES.md](docs/BOOKING_RULES.md); hợp đồng API ở [API.md](docs/API.md); kiểm tra trọng tâm và lệnh chạy ở [BOOKING_QA.md](docs/BOOKING_QA.md). Không cần chạy lại toàn bộ test hệ thống để kiểm tra đợt này.
+
 Backend Phase 2 dùng Next.js App Router 16.4.4, TypeScript, Prisma 7.10.1 và MySQL 8.4.13 qua @prisma/adapter-mariadb. Có Auth, inventory/pricing, ba loại booking, payment nội bộ/thu tại dịch vụ, Trip Planner và Admin API. Tổng 53 mẫu URL với 69 HTTP handlers, giữ nguyên tám GET catalog Phase 1.
 
 ## Chạy trên Windows PowerShell

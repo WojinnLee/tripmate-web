@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 type Place = {
   id: number;
   name: string;
@@ -87,10 +88,11 @@ export function DiscoverySection({
           <article className="place-card" key={p.id}>
             <Photo place={p} />
             <div className="place-body">
-              <h3 title={p.name}>{p.name}</h3>
+              <h3 title={p.name}><Link href={`/services/${service}/${p.id}`}>{p.name}</Link></h3>
               <p title={p.address_full ?? undefined}>
                 {p.address_full ?? "Địa chỉ đang cập nhật"}
               </p>
+              <Link className="text-link service-detail-link" href={`/services/${service}/${p.id}`}>Xem chi tiết và đặt</Link>
             </div>
           </article>
         ))}

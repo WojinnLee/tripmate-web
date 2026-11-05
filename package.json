@@ -18,7 +18,9 @@
     "db:migrate:plan": "node scripts/migrate-business.mjs",
     "db:migrate:apply": "node scripts/migrate-business.mjs --apply",
     "test:migrations": "node scripts/test-migrations.mjs",
-    "test:disconnect": "node scripts/test-disconnect.mjs"
+    "test:disconnect": "node scripts/test-disconnect.mjs",
+    "test:homepage": "node scripts/test-homepage-v3.mjs",
+    "test:booking": "node scripts/test-booking-flow.mjs"
   },
   "dependencies": {
     "@node-rs/argon2": "2.2.2",

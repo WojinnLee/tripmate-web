@@ -17,7 +17,7 @@ let server, db, passed = 0, current = 'setup';
 const results = [];
 const logs = [];
 const suffix = randomUUID();
-const password = randomBytes(24).toString('base64url');
+const password = randomBytes(6).toString('hex');
 async function check(label, action) {
   current = label;
   await action();
@@ -107,6 +107,9 @@ try {
   });
   await check('registration cannot accept ADMIN role', async () => { await call('/api/auth/register', { method: 'POST', input: { email: 'role-' + suffix + '@example.test', password, fullName: 'No', role: 'ADMIN' }, status: 400 }); });
   await check('password validation and malformed JSON body', async () => {
+    await call('/api/auth/register', { method: 'POST', input: { email: 'eight-' + suffix + '@example.test', password: 'aB12cd34' }, status: 201 });
+    await call('/api/auth/login', { method: 'POST', input: { email: 'eight-' + suffix + '@example.test', password: 'aB12cd34' } });
+    for (const length of [7, 13]) await call('/api/auth/register', { method: 'POST', input: { email: 'invalid-length-' + suffix + '@example.test', password: 'x'.repeat(length) }, status: 400 });
     await call('/api/auth/register', { method: 'POST', input: { email: 'short-' + suffix + '@example.test', password: 'short', fullName: 'Short' }, status: 400 });
     const response = await fetch(base + '/api/auth/login', { method: 'POST', headers: { Origin: base, 'X-TripMate-CSRF': '1', 'Content-Type': 'application/json' }, body: '{invalid' }); assert.equal(response.status, 400);
   });

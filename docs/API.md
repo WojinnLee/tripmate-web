@@ -435,6 +435,7 @@ Thành công 200 hoặc 201: `{ "success": true, "message": "Success", "data": .
 | 403 | FORBIDDEN / CSRF_REJECTED | Không có quyền hoặc yêu cầu mutation không cùng origin |
 | 404 | NOT_FOUND | Không tồn tại tài nguyên/quan hệ |
 | 409 | CONFLICT | Thiếu tồn/giá, trùng bàn/email/reference, trạng thái không hợp lệ, vi phạm quan hệ |
+| 409 | PRICE_CHANGED | Báo giá đã thay đổi; tải lại availability, xem và xác nhận giá mới trước khi đặt |
 | 429 | RATE_LIMITED | Vượt bộ đếm chống brute-force |
 | 500 | INTERNAL_ERROR | Lỗi hệ thống/kết nối; không lộ secret hoặc stack |
 
@@ -466,16 +467,20 @@ Rate limit MySQL: login 10 yêu cầu/email/15 phút, trần tổng 300/15 phút
 
 | Method | URL | Query bắt buộc / tùy chọn | Quyền |
 |---|---|---|---|
-| GET | /api/hotels/:id/availability | checkIn, checkOut; quantity mặc định 1, tối đa 100 | Public |
+| GET | /api/hotels/:id/availability | checkIn, checkOut; quantity mặc định 1, tối đa 100; adults (1–1000) và children (0–1000) tùy chọn, phải gửi cùng nhau | Public |
 | GET | /api/hotels/:id/rooms | Không | Public |
 | GET | /api/room-types/:id/rates | checkIn, checkOut; quantity tùy chọn, không đổi danh sách giá | Public |
 | GET | /api/restaurants/:id/availability | date, startTime, endTime, guestCount (1–1000) | Public |
 | GET | /api/attractions/:id/tickets | Không | Public |
 | GET | /api/attractions/:id/availability | date; quantity mặc định 1, tối đa 1000; ticketTypeId tùy chọn | Public |
 
-Availability không giữ chỗ. Hotel trả mỗi loại phòng gồm roomTypeId, name, available, reason, unitPrice (toàn kỳ/một phòng), totalAmount, currency, nights và inventory mỗi ngày. Thiếu giá trả MISSING_RATE và tiền null; thiếu tồn trả INSUFFICIENT_INVENTORY. Thiếu cấu hình đồng nghĩa chưa thể đặt, không tự sinh giá/tồn.
+Availability không giữ chỗ. Hotel trả mỗi loại phòng gồm roomTypeId, name, maxAdults, maxChildren (sức chứa một phòng, có thể null), availableRooms (số phòng tối thiểu còn trống trong toàn khoảng, null khi thiếu dòng tồn), quoteToken, available, reason, unitPrice (toàn kỳ/một phòng), totalAmount, currency, nights và inventory mỗi ngày. Thiếu giá trả MISSING_RATE và tiền null; thiếu dòng tồn trả MISSING_INVENTORY; tồn đã cấu hình nhưng không đủ trả INSUFFICIENT_INVENTORY. Thiếu cấu hình đồng nghĩa chưa thể đặt, không tự sinh giá/tồn.
 
-Restaurant trả table, available, reason, schedule và paymentPolicy=NO_PREPAYMENT. Ticket trả ticketType, available, availableQuantity, totalAmount, currency; ticket list chỉ có ACTIVE. Chỉ phản ánh tồn và giá cấu hình trong MySQL. ID sai loại/không tồn tại trả 404; query sai trả 400; khoảng giờ xung đột logic có thể trả 409; lỗi database 500.
+Khi gửi adults/children, server kiểm tra riêng `adults <= max_adults × quantity` và `children <= max_children × quantity`. Thiếu giới hạn người lớn hoặc thiếu giới hạn trẻ em khi có trẻ em trả MISSING_CAPACITY; vượt giới hạn trả CAPACITY_EXCEEDED. Không quy định/suy diễn tuổi trẻ em hoặc chuyển trẻ em thành suất người lớn. Client cũ không gửi cả hai trường vẫn theo hợp đồng cũ chỉ kiểm tra phòng/giá/tồn, không được diễn giải kết quả đó là đã xác nhận sức chứa.
+
+Restaurant trả table, available, reason, schedule, paymentPolicy=NO_PREPAYMENT, totalAmount="0.00", currency="VND" và quoteToken. Không có lịch trả MISSING_SCHEDULE, ngoài khoảng hoặc quá thời lượng trả OUTSIDE_SCHEDULE, vượt sức chứa trả CAPACITY_EXCEEDED, trùng lịch bàn trả TIME_CONFLICT. Mảng rỗng nghĩa là chưa cấu hình bàn; không hỗ trợ ghép nhiều bàn.
+
+Ticket trả ticketType, available, reason, quoteToken, availableQuantity, totalAmount, currency; ticket list chỉ có ACTIVE. Thiếu tồn ngày trả MISSING_INVENTORY; không đủ vé trả INSUFFICIENT_INVENTORY; không hỗ trợ tiền tệ trả UNSUPPORTED_CURRENCY. Mảng rỗng nghĩa là chưa có loại vé ACTIVE. Chỉ phản ánh tồn và giá cấu hình trong MySQL. ID sai loại/không tồn tại trả 404; query sai trả 400; khoảng giờ xung đột logic có thể trả 409; lỗi database 500.
 
 Ví dụ: `GET /api/hotels/1/availability?checkIn=2026-11-09&checkOut=2026-11-11&quantity=1`:
 
@@ -489,7 +494,7 @@ ID/ngày ví dụ dựa trên seed tại lần kiểm tra; đọc output seed v�
 
 | Method | URL | Input/query | Quyền / kết quả |
 |---|---|---|---|
-| POST | /api/bookings | contactName, contactEmail, contactPhone, items; header Idempotency-Key | User; 201 booking đã giữ tồn kho |
+| POST | /api/bookings | contactName, contactEmail, contactPhone, items; expectedTotal tùy chọn; header Idempotency-Key | User; 201 booking đã giữ tồn kho |
 | GET | /api/bookings | page, limit | User; 200 chỉ đơn của chính mình, kể cả nếu người gọi là ADMIN |
 | GET | /api/bookings/:id | Không | Chủ đơn/Admin; 200 gồm items, reservation, history, payments |
 | PATCH | /api/bookings/:id/cancel | Không cần body | Chủ đơn/Admin; 200 CANCELLED và hoàn tồn một lần |
@@ -510,6 +515,12 @@ Một booking có 1–10 item, có thể trộn dịch vụ. contactName tối �
 ```
 
 Gửi header `Idempotency-Key: booking-example-0001`. Backend tính tổng 2.200.000 VND với seed mẫu này; trả dữ liệu booking, không tin đơn giá frontend. HOTEL quantity 1–100; vé 1–1000; bàn một reservation có guestCount 1–1000 và không vượt capacity. Tất cả room/ticket/table phải thuộc đúng place. Hotel tối đa 31 đêm; ngày quá khứ bị từ chối. Cùng key khác nội dung trả 409; cùng key cùng nội dung trả lại booking cũ với 201. Lưu key phía frontend cho đến khi biết kết quả.
+
+Giao diện mới gửi `expectedTotal` là chuỗi tiền ở cấp booking và `expectedQuote` là `quoteToken` của lựa chọn tương ứng trên từng item. Các trường này chỉ là điều kiện xác nhận báo giá, không được dùng làm giá giao dịch. Token SHA-256 64 ký tự hex được tính từ lựa chọn, ngày/số lượng, tiền tệ và từng giá ngày đã sắp thứ tự; không cần và không đóng vai trò chứng thực quyền. Server đọc/tính giá lại dưới khóa tài nguyên. Nếu token hoặc tổng khác, trả 409 PRICE_CHANGED và rollback toàn bộ booking/chi tiết/giữ tồn; thay đổi giá các đêm bù trừ nhau vẫn được phát hiện. Không tự tạo đơn mới theo giá mới. Sau khi xem lại báo giá, người dùng phải xác nhận lại. Các trường tùy chọn giữ tương thích cho API cũ; giao diện mới luôn gửi chúng. Vẫn từ chối các trường unitPrice/subtotal/totalAmount/status do client tự đặt.
+
+HOTEL item có thêm adults/children tùy chọn nhưng phải gửi cả hai; cùng validation sức chứa như availability. Với yêu cầu có số khách, `pricing_snapshot` lưu `{nights:[{date,price,currency}],adults,children,rooms,maxAdults,maxChildren}` để giữ thông tin lựa chọn lúc đặt. Yêu cầu cũ không có số khách tiếp tục lưu mảng giá từng đêm. Các màn hình phải đọc được cả hai dạng snapshot.
+
+Mọi kết quả create/detail/list/cancel bổ sung `cancellation={canCancel,deadline,reason,policy,holdPolicy}` do server tính. deadline là ISO UTC của mốc bắt đầu sớm nhất theo giờ Việt Nam, dùng hiển thị với timeZone Asia/Ho_Chi_Minh; không lấy giờ check-in tham khảo từ crawler để kéo dài hạn hủy. reason là null khi được hủy, chuỗi giải thích khi không được hủy. Dữ liệu danh sách gồm reservation trong từng item để phản ánh đúng giờ bàn. canCancel chỉ phản ánh thời điểm đọc; PATCH vẫn kiểm tra lại trong transaction. holdPolicy giải thích PENDING đang giữ chỗ và chưa có tự hết hạn.
 
 Hủy chỉ trước ngày bắt đầu hotel/ticket hoặc giờ bàn. Retry đơn đã hủy trả trạng thái hiện tại; COMPLETED không hủy được. Response giữ lịch sử, không xóa dữ liệu. Booking APIs dùng 400/401/403/404/409/500 như bảng mã lỗi. Xem [BOOKING_RULES.md](BOOKING_RULES.md) về khóa và transaction.
 
@@ -583,3 +594,61 @@ CRUD tài nguyên:
 GET mọi collection nhận page/limit; parentId tùy chọn. PUT định danh bằng cặp resource/date (schedule theo weekday) để tạo/sửa idempotent. POST table/ticket trùng natural key trả bản ghi cũ, không ghi đè; muốn sửa dùng PATCH /:id. TableCode 1–50, ticketName 1–120, capacity 1–1000, totalRooms/totalQuantity 0–1.000.000, ACTIVE/INACTIVE. Weekday 0–6, openMinute 0–1439, closeMinute 1–1440, open < close, maxDuration 1–1440. Currency mặc định VND. Total không thấp hơn reserved; không nhận reserved từ client. Không chuyển bàn/loại vé sang địa điểm khác.
 
 Ví dụ cấu hình phòng: `PUT /api/admin/room-rates` body `{"roomTypeId":1,"date":"2026-11-09","price":"1000000","currency":"VND"}`; tiếp theo `PUT /api/admin/room-inventory` body `{"roomTypeId":1,"date":"2026-11-09","totalRooms":2}`. Availability chỉ khả dụng khi mọi đêm đủ cả hai bản ghi. Tồn/giá vé tương tự theo ticketTypeId. Không sửa trực tiếp booking_items hoặc payment.amount qua Admin API.
+
+## Homepage V3 — 2026-11-03
+
+### GET /api/users/me
+
+Bổ sung GET bên cạnh PATCH, dùng cùng `meGet` và session/authorization của `/api/auth/me`. Không trả password/token. Không thay đổi PATCH whitelist.
+
+### GET /api/trips/suggestions
+
+Public, chỉ đọc: trả tối đa 100 destinations có places, gồm `{id,name}`, sắp xếp theo tên. Không ghi database. Danh sách thực tế hiện nhỏ hơn giới hạn.
+
+### POST /api/trips/suggestions
+
+Public nhưng vẫn bắt buộc Origin và `X-TripMate-CSRF: 1`. Strict JSON:
+
+- `destinationId`: ID thật.
+- `startDate`, `endDate`: ngày Việt Nam, không quá khứ, 1–14 ngày bao gồm hai đầu.
+- `interests`: tối đa 6 giá trị: Ẩm thực, Biển, Thiên nhiên, Văn hóa, Lịch sử, Nghỉ dưỡng.
+- `style`: Thư giãn / Cân bằng / Năng động.
+- `group`: Một mình / Cặp đôi / Gia đình / Bạn bè.
+- `adults` 1–100, `children` 0–100 (số nguyên).
+- `budget`: chuỗi tiền VND theo money schema; `requirements` tối đa 1000 và `description` tối đa 2000 ký tự.
+
+Trả `{source:"TRIPMATE",destination,days,warnings,totalKnownCost,missingPrices}`. Mỗi item có `placeId,title,note,startTime,endTime,estimatedCost`; giá chưa biết là null. Query tối đa 40 địa điểm mỗi loại (120 tổng), không N+1. Khớp sở thích bằng tên/code danh mục có thật; nhịp đi quyết định 1/2/3 điểm tham quan/ngày; bổ sung nhà hàng và một khách sạn ngày đầu khi phù hợp. Không lặp places. Hạn chế dữ liệu được trả trong warnings.
+
+Ước tính vé lấy từ `ticket_types` ACTIVE/VND, chọn giá nhỏ nhất đã cấu hình, nhân số người và ghi rõ giả định mọi người cùng loại vé. Đây không phải xác nhận loại vé phù hợp, tồn kho hoặc giá giao dịch. Giá có thể là cấu hình demo đồ án. Ưu tiên trong nhóm cùng độ phù hợp sở thích những vé có dự toán trong phần ngân sách hoạt động. Phòng/ăn uống/di chuyển chưa có dự toán tự động; không sử dụng giá crawler làm giá booking. Người dùng có thể bổ sung dự toán riêng.
+
+### POST /api/trips — mở rộng tương thích
+
+Body cũ vẫn được hỗ trợ. Body lịch trình mới gồm các trường trip cũ, `destinationId` bắt buộc, `requestId` UUID và `itinerary`:
+
+```json
+{
+  "requestId": "UUID tạo một lần cho lần lưu",
+  "title": "Chuyến đi Huế",
+  "destinationId": 1,
+  "startDate": "2027-01-01",
+  "endDate": "2027-01-01",
+  "estimatedBudget": "4000000",
+  "itinerary": [{
+    "date": "2027-01-01",
+    "items": [{
+      "placeId": 1,
+      "title": "Hoạt động do người dùng xác nhận",
+      "note": "Ghi chú",
+      "startTime": "09:00",
+      "endTime": "11:00",
+      "estimatedCost": null
+    }]
+  }]
+}
+```
+
+ID trong ví dụ chỉ minh họa cấu trúc, phải thuộc destination thật khi gọi. Strict validation: đủ ngày và đúng thứ tự, tối đa 14 ngày × 5 hoạt động, ít nhất một hoạt động, giờ kết thúc sau bắt đầu, tiền hợp lệ, mọi place tồn tại và thuộc destination. Lưu DRAFT, membership OWNER, ngày và hoạt động trong một transaction; không tạo booking/giữ tồn.
+
+Idempotency không đổi schema: khóa row user, tìm receipt theo owner trong dòng đầu description (`[TripMate-request:UUID:SHA256]`). Cùng request/body trả trip cũ; cùng request khác body trả 409. PATCH description bảo toàn receipt. Client khóa chỉnh sửa nếu kết quả lưu chưa xác định và dùng lại đúng body/requestId khi thử lại. Receipt tồn tại cùng trip; xóa trip cũng xóa receipt. Không dùng lại requestId cho chuyến đi mới.
+
+`trip_items.estimated_cost` hiện không nullable. Với giá thiếu, lưu 0 kèm ghi chú rõ **chưa có dự toán**, không gọi là miễn phí. Giao diện wizard giữ null và báo số mục chưa có giá; tổng là phần đã có dự toán, chưa phải tổng đầy đủ chuyến đi. API budget cũ vẫn cộng giá trị cột; đọc kèm ghi chú khi sử dụng với lịch trình này.

@@ -1,113 +1,236 @@
 "use client";
-import { useState } from "react";
-import { X, CalendarCheck, Map, Apple } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import { Icon } from "@/components/ui/icon";
+// Partner mark, preserved separately from functional UI icons.
+import { Apple } from "lucide-react";
+import { api, messageOf, RequestError } from "@/lib/client-api";
+import { useSession, type SessionUser } from "./session-provider";
 
 export function AuthEntry({ onClose }: { onClose: () => void }) {
-  const [email, setEmail] = useState("");
-  const [notice, setNotice] = useState("");
-  const ready = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  function preview() {
-    setNotice("Phương thức đăng nhập này sẽ được bổ sung sau.");
+  const { setUser } = useSession();
+  const [stage, setStage] = useState<
+    "email" | "unregistered" | "login" | "register"
+  >("email");
+  const [email, setEmail] = useState(""),
+    [password, setPassword] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({}),
+    [notice, setNotice] = useState(""),
+    [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const ready =
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
+    email.trim().length <= 254;
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (pending.current || stage === "unregistered") return;
+    const next: Record<string, string> = {};
+    if (!ready) next.email = "Nhập địa chỉ email hợp lệ.";
+    if (
+      (stage === "login" || stage === "register") &&
+      (password.length < (stage === "register" ? 8 : 1) ||
+        password.length > (stage === "register" ? 12 : 128))
+    )
+      next.password =
+        stage === "register"
+          ? "Mật khẩu cần từ 8 đến 12 ký tự."
+          : "Vui lòng nhập mật khẩu (tối đa 128 ký tự).";
+    setErrors(next);
+    setNotice("");
+    if (Object.keys(next).length) {
+      e.currentTarget
+        .querySelector<HTMLInputElement>(`[name="${Object.keys(next)[0]}"]`)
+        ?.focus();
+      return;
+    }
+    pending.current = true;
+    setBusy(true);
+    try {
+      if (stage === "email") {
+        const result = await api<{ exists: boolean }>("/api/auth/email", {
+          method: "POST",
+          body: JSON.stringify({ email: email.trim() }),
+        });
+        setStage(result.exists ? "login" : "unregistered");
+        setNotice(result.exists ? "Nhập mật khẩu để đăng nhập." : "");
+        requestAnimationFrame(() =>
+          document.getElementById("entry-password")?.focus(),
+        );
+      } else {
+        const user = await api<SessionUser>(`/api/auth/${stage}`, {
+          method: "POST",
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+          }),
+        });
+        setPassword("");
+        if (stage === "register") {
+          setStage("login");
+          setNotice("Đăng ký thành công. Nhập mật khẩu để đăng nhập.");
+        } else {
+          setUser(user);
+          onClose();
+        }
+      }
+    } catch (error) {
+      if (
+        stage === "register" &&
+        error instanceof RequestError &&
+        error.status === 409
+      ) {
+        setStage("login");
+        setPassword("");
+        setNotice("Email đã có tài khoản. Hãy đăng nhập.");
+      } else setNotice(messageOf(error));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
   }
   return (
-    <div className="auth-entry">
+    <div className="auth-entry unified-auth">
       <button
         type="button"
         className="auth-close"
         aria-label="Đóng đăng nhập"
         onClick={onClose}
+        disabled={busy}
       >
-        <X size={22} />
+        <Icon name="close" size={20} />
       </button>
-      <h2>Đăng nhập / Đăng ký</h2>
-      <div className="auth-benefits">
-        <span>
-          <Map size={15} />
-          Lưu kế hoạch chuyến đi
-        </span>
-        <span>
-          <CalendarCheck size={15} />
-          Dễ dàng quản lý đặt chỗ
-        </span>
-      </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          preview();
-        }}
-      >
+      <h2>{stage === "register" ? "Đăng Ký" : "Đăng Nhập / Đăng Ký"}</h2>
+      <p className="auth-subtitle">
+        {stage === "register"
+          ? "Bắt đầu hành trình cùng TripMate. Hồ sơ có thể bổ sung sau."
+          : "Lưu hành trình và quản lý đặt chỗ của bạn."}
+      </p>
+      <form onSubmit={submit} noValidate>
         <label className="auth-email">
-          <span>Email</span>
+          <span className="sr-only">Email</span>
           <input
-            autoFocus
             name="email"
             type="email"
             autoComplete="email"
+            spellCheck={false}
             placeholder="Vui lòng nhập địa chỉ email"
             value={email}
+            disabled={busy}
             onChange={(e) => {
               setEmail(e.target.value);
+              if (stage !== "register") setStage("email");
+              setPassword("");
+              setErrors({});
               setNotice("");
             }}
-            required
+            aria-invalid={!!errors.email}
+            aria-describedby="auth-email-error"
           />
+          <span id="auth-email-error" className="field-error">
+            {errors.email}
+          </span>
         </label>
-        <button
-          type="submit"
-          className="auth-action auth-email-action"
-          disabled={!ready}
-        >
-          Tiếp tục với Email
-        </button>
+        {(stage === "login" || stage === "register") && (
+          <>
+            <label className="auth-email">
+              {stage === "register" ? "Tạo mật khẩu" : "Mật khẩu"}
+              <input
+                id="entry-password"
+                name="password"
+                type="password"
+                disabled={busy}
+                autoComplete={
+                  stage === "register" ? "new-password" : "current-password"
+                }
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={!!errors.password}
+                aria-describedby="auth-password-error"
+              />
+              <span id="auth-password-error" className="field-error">
+                {errors.password}
+              </span>
+            </label>
+          </>
+        )}
+        {stage === "unregistered" && (
+          <div className="auth-registration-prompt" role="status">
+            <p>Bạn chưa đăng ký tài khoản với email này.</p>
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => {
+                setStage("register");
+                setNotice("");
+                requestAnimationFrame(() =>
+                  document.getElementById("entry-password")?.focus(),
+                );
+              }}
+            >
+              Đăng ký tại đây
+            </button>
+          </div>
+        )}
+        {stage !== "unregistered" && (
+          <button
+            className="auth-action auth-email-action"
+            disabled={busy || !ready}
+          >
+            {busy
+              ? "Đang xử lý…"
+              : stage === "email"
+                ? "Tiếp tục với Email"
+                : stage === "register"
+                  ? "Tạo tài khoản"
+                  : "Đăng nhập"}
+          </button>
+        )}
+        {stage === "register" && (
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => {
+              setStage("email");
+              setPassword("");
+              setErrors({});
+              setNotice("");
+            }}
+          >
+            Quay lại đăng nhập
+          </button>
+        )}
       </form>
       <div className="auth-divider">
         <span>hoặc</span>
       </div>
       <div className="auth-providers">
-        <button
-          type="button"
-          className="auth-action auth-google"
-          onClick={preview}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#4285F4"
-              d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.23c1.89-1.74 2.99-4.3 2.99-7.36Z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 22c2.7 0 4.96-.9 6.61-2.41l-3.23-2.51c-.9.6-2.04.96-3.38.96-2.6 0-4.81-1.76-5.6-4.13H3.06v2.59A10 10 0 0 0 12 22Z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M6.4 13.91a6 6 0 0 1 0-3.82V7.5H3.06a10 10 0 0 0 0 9l3.34-2.59Z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 5.96c1.47 0 2.79.51 3.82 1.51l2.87-2.87A9.6 9.6 0 0 0 12 2a10 10 0 0 0-8.94 5.5l3.34 2.59C7.19 7.72 9.4 5.96 12 5.96Z"
-            />
-          </svg>
-          Tiếp tục với Google
-        </button>
-        <button type="button" className="auth-action" onClick={preview}>
-          <Apple size={21} fill="currentColor" />
-          Tiếp tục với Apple
-        </button>
-        <button type="button" className="auth-action" onClick={preview}>
-          <span className="facebook-mark" aria-hidden="true">
-            f
-          </span>
-          Tiếp tục với Facebook
-        </button>
+        {["Google", "Apple", "Facebook"].map((provider) => (
+          <button
+            type="button"
+            key={provider}
+            className={`auth-action auth-${provider.toLowerCase()}`}
+            disabled={busy}
+            onClick={() =>
+              setNotice(
+                `Đăng nhập bằng ${provider} chưa được hỗ trợ. Vui lòng tiếp tục với Email.`,
+              )
+            }
+          >
+            {provider === "Apple" ? (
+              <Apple size={22} fill="currentColor" aria-hidden="true" />
+            ) : (
+              <span
+                className={`provider-mark ${provider.toLowerCase()}`}
+                aria-hidden="true"
+              >
+                {provider === "Google" ? "G" : "f"}
+              </span>
+            )}
+            Tiếp tục với {provider}
+          </button>
+        ))}
       </div>
-      {notice && (
-        <p className="auth-notice" role="status">
-          {notice}
-        </p>
-      )}
-      <p className="auth-footnote">
-        Đăng nhập hoặc tạo tài khoản để lưu những hành trình yêu thích và tiếp
-        tục lên kế hoạch cùng TripMate.
+      <p className="auth-notice" role="status">
+        {notice}
       </p>
     </div>
   );

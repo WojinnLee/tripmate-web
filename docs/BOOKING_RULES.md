@@ -5,11 +5,16 @@
 Backend chỉ hỗ trợ VND trong Phase 2. Tiền dùng Prisma Decimal/MySQL DECIMAL(14,2), nhận chuỗi tối đa hai chữ số thập phân và trả chuỗi JSON. Không dùng phép cộng số thực JavaScript cho tiền.
 
 - Khách sạn: `unit_price` của item là tổng giá một phòng cho toàn bộ kỳ lưu trú. `subtotal = unit_price × quantity`. Khoảng `[checkIn, checkOut)` tính cả ngày nhận phòng, không tính ngày trả phòng; tối đa 31 đêm. Mỗi đêm phải có room_rates và room_inventory. `pricing_snapshot` lưu ngày, giá và tiền tệ của từng đêm.
+- Sức chứa khách sạn dùng hai cột hiện có `max_adults`, `max_children` cho mỗi phòng: số người lớn/trẻ em không vượt giới hạn tương ứng nhân số phòng. Không tự đặt độ tuổi hoặc chính sách đổi suất trẻ em. Giao diện mới gửi cả adults/children tại availability và tạo booking; thiếu giới hạn liên quan thì chặn với MISSING_CAPACITY, vượt giới hạn trả CAPACITY_EXCEEDED. API cũ bỏ cả hai trường vẫn tương thích nhưng kết quả không xác nhận sức chứa. Snapshot yêu cầu có số khách là object chứa nights, adults, children, rooms và hai giới hạn; yêu cầu cũ tiếp tục lưu mảng nights.
 - Vé: `subtotal = ticket_types.price × quantity`. Loại vé phải ACTIVE, thuộc đúng attraction và có tồn theo ngày. `attraction_details.ticket_price` chỉ là tham khảo V1.
 - Nhà hàng: đặt một bàn cụ thể, `quantity=1`, giá giữ bàn bằng 0 theo chính sách **NO_PREPAYMENT được thiết kế rõ ràng**. Đây không phải chuyển giá ăn uống null thành 0. Tiền ăn do nhà hàng thu riêng, chưa nằm trong booking. `guest_count` lưu ở reservation. Không tạo payment cho đơn tổng 0.
 - Tất cả tên dịch vụ/loại phòng/vé và giá giao dịch là snapshot. Admin sửa bảng giá/loại vé không thay đổi booking/payment lịch sử. Client gửi unitPrice, subtotal, totalAmount hay status trong yêu cầu đặt sẽ bị strict validation từ chối.
 
 Seed demo có giá/số lượng cố định được lưu trong database. Đây là dữ liệu cấu hình minh họa cho đồ án, không phải giá hay cam kết tồn kho nhà cung cấp; xem [DATABASE.md](DATABASE.md).
+
+Availability trả quoteToken SHA-256 theo lựa chọn, ngày/số lượng, tiền tệ và giá từng đêm (phòng)/đơn giá (vé)/chính sách NO_PREPAYMENT (bàn). Giao diện gửi lại dưới `items[].expectedQuote` và `expectedTotal` cấp booking. Đây chỉ là điều kiện xác nhận; server luôn tự tính số tiền bằng Decimal. Nếu khác báo giá vừa xem, ném PRICE_CHANGED trong cùng transaction để rollback đơn và mọi giữ tồn. Phát hiện cả việc hai giá ngày đổi ngược chiều nhưng tổng không đổi. Client phải tải giá mới, hiển thị và yêu cầu xác nhận lại; không tự retry theo giá mới. Các trường optional để giữ client cũ tương thích, không thay thế giá nguồn. Idempotency hash bao gồm các điều kiện đã gửi; retry sau mất mạng phải giữ nguyên toàn bộ body và key.
+
+Thiếu giá ngày (MISSING_RATE), thiếu dòng tồn (MISSING_INVENTORY), tồn không đủ (INSUFFICIENT_INVENTORY), thiếu lịch bàn (MISSING_SCHEDULE), không có phòng/bàn/vé cấu hình (mảng rỗng) là các trạng thái khác nhau. Giá tham khảo/chi phí ăn uống không dùng làm giá bán hoặc tiền cọc. Đợt triển khai giao diện booking không tự chạy SQL giá/tồn tùy chọn, không seed thêm vào database chính.
 
 ## Giữ tồn kho và chống overbooking
 
@@ -44,6 +49,8 @@ Restaurant_schedules là lịch cấu hình nghiệp vụ riêng, mỗi thứ c�
 | CANCELLED / COMPLETED | Không có | Trạng thái kết thúc |
 
 Hủy chỉ trước ngày bắt đầu khách sạn/vé (00:00 giờ Việt Nam), hoặc trước giờ đặt bàn. Với nhiều dịch vụ, phải trước thời điểm bắt đầu sớm nhất. Không hỗ trợ hủy từng item. Quy tắc này được áp dụng cho cả Admin, tránh hoàn tồn của dịch vụ đã sử dụng.
+
+`src/lib/booking-policy.ts` tập trung phép đổi MySQL DATE + phút giờ Việt Nam sang instant UTC và tính metadata `cancellation` cho create/detail/list/cancel. canCancel yêu cầu trạng thái PENDING/CONFIRMED và thời điểm hiện tại trước deadline. Server dùng cùng quy tắc khi hủy dưới khóa booking; UI hiển thị metadata và hộp xác nhận, không tự mở rộng quyền hủy. Deadline không phải thời điểm tự hết hạn giữ chỗ.
 
 Hủy khóa row bookings trước khi đọc trạng thái. Đơn đã CANCELLED trả lại kết quả hiện tại. Lần đầu hủy hợp lệ giảm reserved của từng đêm/phần vé theo số lượng đã lưu và đổi reservation sang CANCELLED. UPDATE giảm có điều kiện reserved >= quantity; dữ liệu bất nhất trả 409 để kiểm tra, không tự sửa số lượng. Ghi booking_status_history trong cùng transaction. Hai yêu cầu hủy đồng thời không hoàn tồn hai lần.
 

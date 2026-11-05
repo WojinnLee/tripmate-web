@@ -12,7 +12,7 @@ export async function register(input: z.infer<typeof registerSchema>) {
   await rateLimit("register-global", "global", 100);
   await rateLimit("register", input.email, 5);
   const password_hash = await hash(input.password, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
-  return prisma.users.create({ data: { email: input.email, full_name: input.fullName, password_hash }, select: publicUser });
+  return prisma.users.create({ data: { email: input.email, full_name: input.fullName ?? "Thành viên TripMate", password_hash }, select: publicUser });
 }
 export async function login(input: z.infer<typeof loginSchema>) {
   await rateLimit("login-global", "global", 300);
