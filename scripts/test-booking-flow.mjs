@@ -167,7 +167,7 @@ try {
     const payload = [hotelItem(0, 2, 2, { adults: 4, children: 2 })];
     const orders = await Promise.all([book(owner, payload, { key }), book(owner, payload, { key })]);
     assert.equal(orders[0].data.id, orders[1].data.id); hotelBooking = orders[0].data;
-    assert.equal(Number(hotelBooking.total_amount), 5400002); assert.equal(await heldRooms(), "4"); assert.equal(hotelBooking.payments.length, 0);
+    assert.equal(Number(hotelBooking.total_amount), 5130001.9); assert.equal(await heldRooms(), "4"); assert.equal(hotelBooking.payments.length, 0);
     assert.equal(hotelBooking.cancellation.canCancel, true);
     assert.equal(hotelBooking.cancellation.deadline, new Date(new Date(day + "T00:00:00Z").getTime() - 7 * 3600000).toISOString());
   });
@@ -182,7 +182,7 @@ try {
   await check("snapshot and double cancellation keep historic prices and release once", async () => {
     await db.query("UPDATE room_rates SET price='999.00' WHERE room_type_id=? AND rate_date=?", [fixtures.roomId, day]);
     const own = (await call(`/api/bookings/${hotelBooking.id}`, { user: owner })).data;
-    assert.equal(Number(own.total_amount), 5400002); assert.equal(Number(own.items[0].pricing_snapshot.nights[0].price), 1200000.25);
+    assert.equal(Number(own.total_amount), 5130001.9); assert.equal(Number(own.items[0].pricing_snapshot.nights[0].price), 1200000.25);
     const a = (await cancel(owner, hotelBooking.id)).data, b = (await cancel(owner, hotelBooking.id)).data;
     assert.equal(a.status, "CANCELLED"); assert.equal(b.history.length, 2); assert.equal(await heldRooms(), "0"); assert.equal(b.cancellation.canCancel, false);
   });
@@ -207,8 +207,8 @@ try {
     await db.query("UPDATE ticket_types SET status='INACTIVE' WHERE id=?", [fixtures.ticketId]);
     await book(owner, [ticketItem()], { status: 409 });
     await db.query("UPDATE ticket_types SET status='ACTIVE' WHERE id=?", [fixtures.ticketId]);
-    const a = (await book(owner, [ticketItem()], { input: { expectedTotal: "123456.78" } })).data;
-    assert.equal(Number(a.total_amount), 123456.78); await cancel(owner, a.id); await cancel(owner, a.id);
+    const a = (await book(owner, [ticketItem()], { input: { expectedTotal: "117283.94" } })).data;
+    assert.equal(Number(a.total_amount), 117283.94); await cancel(owner, a.id); await cancel(owner, a.id);
     assert.equal(Number((await db.query("SELECT reserved_quantity FROM ticket_inventory WHERE ticket_type_id=? AND inventory_date=?", [fixtures.ticketId, day]))[0].reserved_quantity),0);
   });
   await check("failure in later item rolls back earlier hold and all new order rows", async () => {

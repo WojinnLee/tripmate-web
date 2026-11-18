@@ -154,6 +154,8 @@ try {
   await check('hotel availability requires price and rooms every night', async () => {
     const { data } = await call(hotelUrl + '?checkIn=' + day + '&checkOut=' + addDays(day, 2) + '&quantity=2');
     const room = data.find(r => r.roomTypeId === f.roomTypeId); assert.equal(room.available, true); assert.equal(Number(room.totalAmount), 4000000); assert.equal(room.nights.length, 2);
+    const member = await call(hotelUrl + '?checkIn=' + day + '&checkOut=' + addDays(day, 2) + '&quantity=2', { user: owner });
+    const memberRoom = member.data.find(r => r.roomTypeId === f.roomTypeId); assert.equal(Number(memberRoom.totalAmount), 3800000); assert.equal(memberRoom.discountPercent, 5);
   });
   await check('hotel rooms and exact daily rates endpoints', async () => {
     assert.ok((await call('/api/hotels/' + f.hotelId + '/rooms')).data.some(r => r.id === f.roomTypeId));
@@ -173,7 +175,7 @@ try {
   const bookingKey = key();
   await check('hotel booking calculates total, snapshots prices, reserves all nights', async () => {
     hotelBooking = (await newBooking(owner, [hotelItem()], { key: bookingKey })).data;
-    assert.equal(Number(hotelBooking.total_amount), 2000000); assert.equal(hotelBooking.items[0].pricing_snapshot.length, 2);
+    assert.equal(Number(hotelBooking.total_amount), 1900000); assert.equal(hotelBooking.items[0].pricing_snapshot.length, 2);
     const rows = await db.query('SELECT reserved_rooms FROM room_inventory WHERE room_type_id=? AND inventory_date>=? AND inventory_date<?', [f.roomTypeId, day, addDays(day, 2)]); assert.ok(rows.every(r => r.reserved_rooms === 1));
   });
   await check('retry booking returns same ID and no double reservation', async () => {
@@ -197,7 +199,7 @@ try {
   });
   await check('changing rate does not rewrite transaction snapshot', async () => {
     await call('/api/admin/room-rates', { method: 'PUT', user: administrator, input: { roomTypeId: f.roomTypeId, date: day, price: '1500000' } });
-    const { data } = await call('/api/bookings/' + hotelBooking.id, { user: owner }); assert.equal(Number(data.total_amount), 2000000); assert.equal(Number(data.items[0].pricing_snapshot[0].price), 1000000);
+    const { data } = await call('/api/bookings/' + hotelBooking.id, { user: owner }); assert.equal(Number(data.total_amount), 1900000); assert.equal(Number(data.items[0].pricing_snapshot[0].price), 1000000);
     await call('/api/admin/room-rates', { method: 'PUT', user: administrator, input: { roomTypeId: f.roomTypeId, date: day, price: '1000000' } });
   });
   await check('cancel returns hotel inventory exactly once under concurrent retries', async () => {
@@ -267,7 +269,7 @@ try {
   });
   let ticketBooking;
   await check('ticket reservation, sold out, cancel and refund stock', async () => {
-    ticketBooking = (await newBooking(owner, [ticketItem(0, 10)])).data; assert.equal(Number(ticketBooking.total_amount), 1000000);
+    ticketBooking = (await newBooking(owner, [ticketItem(0, 10)])).data; assert.equal(Number(ticketBooking.total_amount), 950000);
     await newBooking(other, [ticketItem()], { status: 409 }); await cancel(owner, ticketBooking.id); await cancel(owner, ticketBooking.id);
     const [row] = await db.query('SELECT reserved_quantity FROM ticket_inventory WHERE ticket_type_id=? AND inventory_date=?', [f.ticketTypeId, day]); assert.equal(row.reserved_quantity, 0);
   });
@@ -288,7 +290,7 @@ try {
   });
   await check('mixed hotel/restaurant/ticket booking holds and releases all services', async () => {
     const booking = (await newBooking(owner, [hotelItem(20, 1, 1), ticketItem(20, 2), { ...tableItem(), date: addDays(day, 20) }])).data;
-    assert.equal(Number(booking.total_amount), 1200000); assert.equal(booking.items.length, 3); await cancel(owner, booking.id);
+    assert.equal(Number(booking.total_amount), 1140000); assert.equal(booking.items.length, 3); await cancel(owner, booking.id);
     const [room] = await db.query('SELECT reserved_rooms FROM room_inventory WHERE room_type_id=? AND inventory_date=?', [f.roomTypeId, addDays(day, 20)]); assert.equal(room.reserved_rooms, 0);
     const [ticket] = await db.query('SELECT reserved_quantity FROM ticket_inventory WHERE ticket_type_id=? AND inventory_date=?', [f.ticketTypeId, addDays(day, 20)]); assert.equal(ticket.reserved_quantity, 0);
   });
@@ -302,7 +304,7 @@ try {
   await check('payment request is pending with server amount; repeat is idempotent', async () => {
     paidBooking = (await newBooking(owner, [ticketItem(15, 2)])).data;
     const path = '/api/bookings/' + paidBooking.id + '/payments';
-    const result = await call(path, { method: 'POST', user: owner, input: { method: 'PAY_AT_SERVICE' }, status: 201 }); paymentId = result.data.id; assert.equal(result.data.status, 'PENDING'); assert.equal(Number(result.data.amount), 200000);
+    const result = await call(path, { method: 'POST', user: owner, input: { method: 'PAY_AT_SERVICE' }, status: 201 }); paymentId = result.data.id; assert.equal(result.data.status, 'PENDING'); assert.equal(Number(result.data.amount), 190000);
     assert.equal((await call(path, { method: 'POST', user: owner, input: { method: 'PAY_AT_SERVICE' }, status: 201 })).data.id, paymentId);
   });
   const paymentPath = () => '/api/admin/bookings/' + paidBooking.id + '/payments/status';

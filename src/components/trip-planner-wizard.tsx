@@ -1,11 +1,25 @@
 "use client";
-import { useRef, useState, type FormEvent } from "react";
-import Image from "next/image";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
 import { api, messageOf, todayVN, RequestError } from "@/lib/client-api";
-import type { Suggestion, SuggestionItem } from "@/lib/validations/planner";
+import type {
+  ChatItinerary,
+  ChatMemory,
+  ChatPlannerResponse,
+  Suggestion,
+  SuggestionItem,
+} from "@/lib/validations/planner";
 import { useSession } from "./session-provider";
 import { AuthEntry } from "./auth-entry";
+
 const interestsList = [
   "Ẩm thực",
   "Biển",
@@ -13,39 +27,455 @@ const interestsList = [
   "Văn hóa",
   "Lịch sử",
   "Nghỉ dưỡng",
-];
+] as const;
+
 const steps = ["Điểm đến", "Phong cách", "Ngân sách", "Lịch trình"];
+
+const COMMAND_PILLS = [
+  {
+    emoji: "🌲",
+    label: "Đà Lạt 3N2Đ",
+    prompt:
+      "Tôi muốn đi Đà Lạt 3 ngày 2 đêm cùng bạn gái, ngân sách khoảng 4 triệu, thích quán cà phê view hoàng hôn đồi thông, ăn lẩu gà lá é và không thích chỗ quá đông đúc",
+  },
+  {
+    emoji: "🌊",
+    label: "Đà Nẵng Biển",
+    prompt:
+      "Tôi muốn đi Đà Nẵng 3 ngày 2 đêm cùng cặp đôi, ngân sách 5 triệu, thích biển đẹp và ẩm thực địa phương",
+  },
+  {
+    emoji: "🌸",
+    label: "Sapa Săn Mây",
+    prompt:
+      "Tôi muốn đi Sa Pa 3 ngày 2 đêm cùng bạn gái, ngân sách 4.5 triệu, thích săn mây buổi sớm và không gian yên tĩnh",
+  },
+  {
+    emoji: "🏯",
+    label: "Huế Di Sản",
+    prompt:
+      "Tôi muốn đi Huế 2 ngày 1 đêm cuối tuần, ngân sách 3 triệu, thích di tích văn hóa và nơi yên tĩnh",
+  },
+];
+
+type TurnRecord = {
+  id: string;
+  userPrompt: string;
+  reply: string;
+  source: "GEMINI" | "TRIPMATE_AI";
+  needsClarification: boolean;
+  itinerary: ChatItinerary | null;
+};
+
+const EMPTY_MEMORY: ChatMemory = {
+  destinationName: null,
+  destinationId: null,
+  days: null,
+  companions: null,
+  budgetVnd: null,
+  preferences: [],
+  dislikes: [],
+};
+
+function formatVnd(amount: number): string {
+  return `${Math.round(amount).toLocaleString("vi-VN")} ₫`;
+}
+
+function addDaysIso(baseIso: string, delta: number): string {
+  const ms = Date.parse(baseIso);
+  if (!Number.isFinite(ms)) return baseIso;
+  return new Date(ms + delta * 86400000).toISOString().slice(0, 10);
+}
+
+function serviceSegmentOf(kind: "HOTEL" | "RESTAURANT" | "ATTRACTION"): string {
+  if (kind === "HOTEL") return "hotels";
+  if (kind === "RESTAURANT") return "restaurants";
+  return "attractions";
+}
+
+function periodEmoji(period: "Sáng" | "Chiều" | "Tối"): string {
+  if (period === "Sáng") return "🌅";
+  if (period === "Chiều") return "🌇";
+  return "🌙";
+}
+
+function RichInlineText({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return (
+    <>
+      {parts.map((part, idx) =>
+        part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
+          <strong key={idx}>{part.slice(2, -2)}</strong>
+        ) : (
+          <Fragment key={idx}>{part}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+function ItineraryTimeline({
+  itinerary,
+  saving,
+  savedTripId,
+  onSave,
+}: {
+  itinerary: ChatItinerary;
+  saving: boolean;
+  savedTripId: number | null;
+  onSave: (itinerary: ChatItinerary) => void;
+}) {
+  const [selectedDay, setSelectedDay] = useState<number | "ALL">(0);
+  const visibleDays =
+    selectedDay === "ALL"
+      ? itinerary.days
+      : [itinerary.days[selectedDay] ?? itinerary.days[0]].filter(Boolean);
+
+  return (
+    <div className="cmd-itinerary-wrap">
+      <div className="cmd-itin-head">
+        <div>
+          <span className="cmd-itin-title">
+            {itinerary.destinationName} · {itinerary.daysCount} ngày
+          </span>
+          <small className="cmd-itin-meta">
+            Dành cho {itinerary.companions}
+          </small>
+        </div>
+        <div
+          className={`cmd-budget-badge ${itinerary.withinBudget ? "is-within" : "is-over"}`}
+        >
+          Dự kiến: {formatVnd(itinerary.totalEstimatedVnd)}
+        </div>
+      </div>
+
+      <div className="cmd-day-tabs" role="tablist" aria-label="Chọn ngày xem">
+        {itinerary.days.map((d, idx) => (
+          <button
+            key={d.dayNumber}
+            type="button"
+            role="tab"
+            aria-selected={selectedDay === idx}
+            className={selectedDay === idx ? "is-active" : ""}
+            onClick={() => setSelectedDay(idx)}
+          >
+            {d.label}
+          </button>
+        ))}
+        {itinerary.days.length > 1 && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedDay === "ALL"}
+            className={selectedDay === "ALL" ? "is-active" : ""}
+            onClick={() => setSelectedDay("ALL")}
+          >
+            Xem tất cả
+          </button>
+        )}
+      </div>
+
+      <div className="cmd-days-list">
+        {visibleDays.map((day) => (
+          <div className="cmd-day-group" key={day.dayNumber}>
+            {selectedDay === "ALL" && (
+              <div className="cmd-day-label">{day.label}</div>
+            )}
+            <ol className="cmd-timeline">
+              {day.activities.map((act, idx) => {
+                const detailHref =
+                  act.placeId && act.serviceKind
+                    ? `/services/${serviceSegmentOf(act.serviceKind)}/${act.placeId}`
+                    : null;
+                return (
+                  <li className="cmd-tl-row" key={`${day.dayNumber}:${idx}`}>
+                    <div className="cmd-tl-rail" aria-hidden="true">
+                      <span className="cmd-tl-dot" />
+                    </div>
+                    <article className="cmd-tl-card">
+                      <div className="cmd-tl-top">
+                        <span className="cmd-tl-time">
+                          {periodEmoji(act.period)} {act.period} ·{" "}
+                          {act.startTime}–{act.endTime}
+                        </span>
+                        <span className="cmd-tl-cost">
+                          {act.estimatedCostVnd === 0
+                            ? "Miễn phí"
+                            : formatVnd(act.estimatedCostVnd)}
+                        </span>
+                      </div>
+                      <div className="cmd-tl-title">
+                        {detailHref ? (
+                          <Link href={detailHref} className="cmd-place-link">
+                            <h4>{act.title}</h4>
+                            <Icon name="external" size={16} />
+                          </Link>
+                        ) : (
+                          <h4>{act.title}</h4>
+                        )}
+                      </div>
+                      {act.note && <p className="cmd-tl-note">{act.note}</p>}
+                      {act.tags.length > 0 && (
+                        <div className="cmd-tl-tags">
+                          {act.tags.map((t) => (
+                            <span key={t}>{t}</span>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        ))}
+      </div>
+
+      <div
+        className={`cmd-summary-bar ${itinerary.withinBudget ? "is-within" : "is-over"}`}
+      >
+        <p>
+          <strong>💰 Tổng kết ngân sách:</strong> {itinerary.summaryText}
+        </p>
+        <div className="cmd-summary-actions">
+          {savedTripId ? (
+            <Link href={`/trips/${savedTripId}`} className="button primary">
+              Mở chuyến đi #{savedTripId} <Icon name="forward" size={16} />
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="button primary"
+              disabled={saving}
+              onClick={() => onSave(itinerary)}
+            >
+              {saving ? "Đang lưu…" : "Lưu lịch trình"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TripPlannerWizard() {
-  const dialog = useRef<HTMLDialogElement>(null),
-    content = useRef<HTMLDivElement>(null),
-    pending = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const commandInputRef = useRef<HTMLTextAreaElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const pending = useRef(false);
   const { user, setUser } = useSession();
-  const [step, setStep] = useState(0),
-    [destinations, setDestinations] = useState<{ id: number; name: string }[]>(
-      [],
-    ),
-    [destinationId, setDestinationId] = useState("");
-  const [start, setStart] = useState(""),
-    [end, setEnd] = useState(""),
-    [interests, setInterests] = useState<string[]>([]),
-    [style, setStyle] = useState("Cân bằng"),
-    [group, setGroup] = useState("Cặp đôi");
-  const [adults, setAdults] = useState(2),
-    [children, setChildren] = useState(0),
-    [budget, setBudget] = useState(""),
-    [requirements, setRequirements] = useState(""),
-    [description, setDescription] = useState("");
-  const [suggestion, setSuggestion] = useState<Suggestion | null>(null),
-    [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false),
-    [saved, setSaved] = useState<number | null>(null),
-    [auth, setAuth] = useState(false);
+
+  // Command Center state
+  const [commandText, setCommandText] = useState("");
+  const [history, setHistory] = useState<
+    { role: "user" | "assistant"; content: string }[]
+  >([]);
+  const [turns, setTurns] = useState<TurnRecord[]>([]);
+  const [memory, setMemory] = useState<ChatMemory>(EMPTY_MEMORY);
+  const [cmdBusy, setCmdBusy] = useState(false);
+  const [cmdError, setCmdError] = useState("");
+  const [savingTrip, setSavingTrip] = useState(false);
+  const [savedTripId, setSavedTripId] = useState<number | null>(null);
+
+  // 4-step modal wizard state
+  const [step, setStep] = useState(0);
+  const [destinations, setDestinations] = useState<{ id: number; name: string }[]>(
+    [],
+  );
+  const [destinationId, setDestinationId] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [interests, setInterests] = useState<string[]>([]);
+  const [style, setStyle] = useState("Cân bằng");
+  const [group, setGroup] = useState("Cặp đôi");
+  const [adults, setAdults] = useState(2);
+  const [children, setChildren] = useState(0);
+  const [budget, setBudget] = useState("");
+  const [requirements, setRequirements] = useState("");
+  const [description, setDescription] = useState("");
+  const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<number | null>(null);
+  const [auth, setAuth] = useState(false);
   const [attempt, setAttempt] = useState<{
     userId: number;
     body: string;
   } | null>(null);
   const generatedInput = useRef("");
   const [today, setToday] = useState("");
+
+  useEffect(() => {
+    if (turns.length > 0) {
+      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [turns.length]);
+
+  function populateFromPill(prompt: string) {
+    setCommandText(prompt);
+    setCmdError("");
+    requestAnimationFrame(() => {
+      const el = commandInputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(prompt.length, prompt.length);
+      }
+    });
+  }
+
+  async function submitCommand(e?: FormEvent) {
+    e?.preventDefault();
+    const trimmed = commandText.trim();
+    if (!trimmed || cmdBusy) return;
+
+    setCmdError("");
+    setSavedTripId(null);
+    const nextHistory = [
+      ...history,
+      { role: "user" as const, content: trimmed },
+    ];
+    setCmdBusy(true);
+
+    try {
+      const res = await api<ChatPlannerResponse>("/api/trips/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          messages: nextHistory,
+          memory,
+        }),
+      });
+      setMemory(res.memory);
+      setHistory([
+        ...nextHistory,
+        { role: "assistant", content: res.reply },
+      ]);
+      setTurns((cur) => [
+        ...cur,
+        {
+          id: `t-${crypto.randomUUID()}`,
+          userPrompt: trimmed,
+          reply: res.reply,
+          source: res.source,
+          needsClarification: res.needsClarification,
+          itinerary: res.itinerary,
+        },
+      ]);
+      setCommandText("");
+    } catch (err) {
+      setCmdError(messageOf(err));
+    } finally {
+      setCmdBusy(false);
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      submitCommand();
+    }
+  }
+
+  function resetCommandCenter() {
+    setCommandText("");
+    setHistory([]);
+    setTurns([]);
+    setMemory(EMPTY_MEMORY);
+    setCmdError("");
+    setSavedTripId(null);
+    commandInputRef.current?.focus();
+  }
+
+  async function saveGeneratedTrip(itin: ChatItinerary) {
+    if (savingTrip) return;
+    if (!user) {
+      setAuth(true);
+      dialog.current?.showModal();
+      return;
+    }
+    setSavingTrip(true);
+    setCmdError("");
+    try {
+      const startDate = addDaysIso(todayVN(), 3);
+      const endDate = addDaysIso(startDate, Math.max(0, itin.daysCount - 1));
+
+      const hasFullDbPlaces =
+        itin.destinationId != null &&
+        itin.days.every(
+          (d) =>
+            d.activities.length > 0 &&
+            d.activities.length <= 5 &&
+            d.activities.every((a) => a.placeId != null),
+        );
+
+      const textBreakdown = itin.days
+        .map(
+          (d) =>
+            `${d.label}:\n` +
+            d.activities
+              .map(
+                (a) =>
+                  `- ${a.startTime}-${a.endTime} (${a.period}): ${a.title} (~${formatVnd(a.estimatedCostVnd)})`,
+              )
+              .join("\n"),
+        )
+        .join("\n\n");
+
+      const payload = hasFullDbPlaces
+        ? {
+            requestId: crypto.randomUUID(),
+            title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
+            destinationId: itin.destinationId,
+            startDate,
+            endDate,
+            estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
+            currency: "VND",
+            status: "DRAFT",
+            description: `${itin.companions}\n${itin.summaryText}`.slice(0, 3500),
+            itinerary: itin.days.map((d, idx) => ({
+              date: addDaysIso(startDate, idx),
+              items: d.activities.map((a) => ({
+                placeId: a.placeId!,
+                title: a.title.slice(0, 150),
+                note: `${a.period} · ${a.note}`.slice(0, 1500),
+                startTime: a.startTime,
+                endTime: a.endTime > a.startTime ? a.endTime : "23:59",
+                estimatedCost: String(a.estimatedCostVnd),
+              })),
+            })),
+          }
+        : {
+            title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
+            ...(itin.destinationId ? { destinationId: itin.destinationId } : {}),
+            startDate,
+            endDate,
+            estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
+            currency: "VND",
+            status: "DRAFT",
+            description: `${itin.companions}\n${itin.summaryText}\n\n${textBreakdown}`.slice(
+              0,
+              3500,
+            ),
+          };
+
+      const result = await api<{ id: number }>("/api/trips", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setSavedTripId(result.id);
+    } catch (e) {
+      setCmdError(messageOf(e));
+      if (e instanceof RequestError && e.status === 401) {
+        setUser(null);
+        setAuth(true);
+        dialog.current?.showModal();
+      }
+    } finally {
+      setSavingTrip(false);
+    }
+  }
+
+  // 4-step modal helpers
   const days = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
   const totalCents = (suggestion?.days.flatMap((d) => d.items) ?? []).reduce(
     (sum, item) =>
@@ -59,6 +489,7 @@ export function TripPlannerWizard() {
     suggestion?.days
       .flatMap((d) => d.items)
       .filter((i) => i.estimatedCost == null).length ?? 0;
+
   async function openPlanner() {
     setToday(todayVN());
     dialog.current?.showModal();
@@ -73,12 +504,14 @@ export function TripPlannerWizard() {
       setBusy(false);
     }
   }
+
   function go(next: number) {
     setStep(next);
     setMessage("");
     content.current?.scrollTo({ top: 0 });
     requestAnimationFrame(() => content.current?.focus());
   }
+
   function edit(day: number, item: number, patch: Partial<SuggestionItem>) {
     setSuggestion((s) =>
       s
@@ -98,6 +531,7 @@ export function TripPlannerWizard() {
         : s,
     );
   }
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pending.current) return;
@@ -145,19 +579,7 @@ export function TripPlannerWizard() {
         }
         const generated = await api<Suggestion>("/api/trips/suggestions", {
           method: "POST",
-          body: JSON.stringify({
-            destinationId: Number(destinationId),
-            startDate: start,
-            endDate: end,
-            interests,
-            style,
-            group,
-            adults,
-            children,
-            budget: budget || "0",
-            requirements,
-            description,
-          }),
+          body: input,
         });
         setSuggestion(generated);
         generatedInput.current = input;
@@ -194,8 +616,10 @@ export function TripPlannerWizard() {
                   `Sở thích: ${interests.join(", ")}`,
                   requirements,
                   description,
-                  "Gợi ý từ dữ liệu TripMate. Chưa đặt dịch vụ.",
-                ].join("\n"),
+                  suggestion.aiSummary,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 itinerary: suggestion.days,
               });
         setAttempt({ userId: user.id, body });
@@ -221,44 +645,180 @@ export function TripPlannerWizard() {
       setBusy(false);
     }
   }
+
+  const latestTurn = turns[turns.length - 1] ?? null;
+  const hasMemory =
+    memory.destinationName ||
+    memory.days ||
+    memory.companions ||
+    memory.budgetVnd !== null ||
+    memory.preferences.length > 0;
+
   return (
     <>
       <section
-        className="container planner-invitation"
+        className="container ai-cmd-section"
         id="planner"
         aria-labelledby="planner-title"
       >
-        <div className="planner-invitation-copy">
-          <span className="planner-eyebrow">
-            <Icon name="itinerary" size={18} /> TRIP PLANNER
-          </span>
-          <h2 id="planner-title">
-            Một chuyến đi.
-            <br />
-            Đúng ý bạn.
-          </h2>
-          <p>
-            Từ điểm đến yêu thích đến nhịp đi riêng của bạn. Bắt đầu bằng những
-            điều bạn muốn trải nghiệm.
-          </p>
-          <button className="button primary" onClick={openPlanner}>
-            Lên kế hoạch chuyến đi <Icon name="forward" size={18} />
-          </button>
-          <span className="planner-caption">
-            Chọn điểm đến · Thêm sở thích · Lưu kế hoạch
-          </span>
-        </div>
-        <div className="planner-invitation-photo">
-          <Image
-            src="/images/travel/hue.jpg"
-            alt="Nét kiến trúc đặc trưng của Huế"
-            fill
-            sizes="(max-width: 640px) 90vw, 45vw"
-          />
-          <span>
-            <Icon name="place" size={18} /> Huế, dành thời gian cho những điều
-            bạn thích
-          </span>
+        <div className="ai-cmd-canvas">
+          <div className="ai-cmd-orb ai-cmd-orb-left" aria-hidden="true" />
+          <div className="ai-cmd-orb ai-cmd-orb-right" aria-hidden="true" />
+
+          <div className="ai-cmd-hero">
+            <span className="ai-cmd-badge">
+              <Icon name="ai" size={16} /> Trợ lý AI lịch trình
+            </span>
+            <h2 id="planner-title">Hôm nay bạn muốn trốn đến đâu cùng ai?</h2>
+            <p>
+              Lên plan du lịch, để đó TripMate lo — chỉ cần mô tả ý tưởng, AI
+              tạo ngay lịch trình theo giờ và cân đối chi phí giúp bạn.
+            </p>
+          </div>
+
+          <form className="ai-cmd-box" onSubmit={submitCommand}>
+            <textarea
+              ref={commandInputRef}
+              rows={3}
+              maxLength={1500}
+              aria-label="Nhập yêu cầu lịch trình du lịch cho AI"
+              value={commandText}
+              onChange={(e) => setCommandText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                latestTurn?.needsClarification
+                  ? "Nhập câu trả lời của bạn (VD: Ngân sách khoảng 4 triệu)..."
+                  : "Ví dụ: Tôi muốn đi Đà Lạt 3 ngày 2 đêm cùng bạn gái, ngân sách 4 triệu, thích quán cà phê view hoàng hôn..."
+              }
+            />
+
+            <div className="ai-cmd-toolbar">
+              <div className="ai-cmd-tools-left">
+                <div className="planner-invitation">
+                  <button
+                    type="button"
+                    className="ai-cmd-secondary"
+                    onClick={openPlanner}
+                  >
+                    <Icon name="filter" size={16} /> Tùy chỉnh 4 bước
+                  </button>
+                </div>
+                {turns.length > 0 && (
+                  <button
+                    type="button"
+                    className="ai-cmd-secondary"
+                    onClick={resetCommandCenter}
+                  >
+                    <Icon name="retry" size={16} /> Làm mới
+                  </button>
+                )}
+                <span className="ai-cmd-hint">Ctrl + Enter để gửi</span>
+              </div>
+
+              <button
+                type="submit"
+                className="ai-cmd-submit"
+                disabled={cmdBusy || !commandText.trim()}
+              >
+                <Icon name="ai" size={16} />
+                {cmdBusy ? "AI đang thiết kế…" : "Gửi yêu cầu"}
+                <Icon name="forward" size={16} />
+              </button>
+            </div>
+          </form>
+
+          <div
+            className="ai-cmd-pills"
+            aria-label="Gợi ý nhanh điền vào ô lệnh"
+          >
+            {COMMAND_PILLS.map((pill) => (
+              <button
+                key={pill.label}
+                type="button"
+                className="ai-cmd-pill"
+                onClick={() => populateFromPill(pill.prompt)}
+              >
+                <span aria-hidden="true">{pill.emoji}</span>
+                <span>{pill.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {cmdError && (
+            <p className="ai-cmd-error" role="alert">
+              {cmdError}
+            </p>
+          )}
+
+          {(cmdBusy || turns.length > 0) && (
+            <div className="ai-cmd-output" ref={resultRef} aria-live="polite">
+              {hasMemory && (
+                <div
+                  className="ai-cmd-memory"
+                  aria-label="Thông tin AI đã ghi nhớ"
+                >
+                  {memory.destinationName && (
+                    <span>📍 {memory.destinationName}</span>
+                  )}
+                  {memory.days && <span>🗓️ {memory.days} ngày</span>}
+                  {memory.companions && <span>👥 {memory.companions}</span>}
+                  {memory.budgetVnd != null && memory.budgetVnd > 0 && (
+                    <span>💰 {formatVnd(memory.budgetVnd)}</span>
+                  )}
+                  {memory.preferences.slice(0, 2).map((p) => (
+                    <span key={p} className="is-pastel">
+                      ✨ {p}
+                    </span>
+                  ))}
+                  {memory.dislikes.slice(0, 1).map((d) => (
+                    <span key={d} className="is-pastel">
+                      🤫 {d}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {cmdBusy && (
+                <div className="ai-cmd-loading" role="status">
+                  <span className="ai-cmd-spinner" aria-hidden="true" />
+                  <span>
+                    TripMate AI đang phân tích mong muốn và sắp xếp lịch trình…
+                  </span>
+                </div>
+              )}
+
+              {turns.map((turn) => (
+                <div className="ai-cmd-turn" key={turn.id}>
+                  <div className="ai-cmd-user-echo">
+                    <span>Bạn</span>
+                    <p>{turn.userPrompt}</p>
+                  </div>
+
+                  <div className="ai-cmd-reply-card">
+                    <div className="ai-cmd-reply-head">
+                      <span className="ai-cmd-reply-badge">
+                        <Icon name="ai" size={16} />{" "}
+                        {turn.source === "GEMINI"
+                          ? "Gemini AI"
+                          : "TripMate AI"}
+                      </span>
+                    </div>
+                    <p className="ai-cmd-reply-text">
+                      <RichInlineText text={turn.reply} />
+                    </p>
+                    {turn.itinerary && (
+                      <ItineraryTimeline
+                        itinerary={turn.itinerary}
+                        saving={savingTrip}
+                        savedTripId={savedTripId}
+                        onSave={saveGeneratedTrip}
+                      />
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -475,10 +1035,6 @@ export function TripPlannerWizard() {
                       placeholder="Tôi muốn đi Đà Nẵng 3 ngày 2 đêm, thích ẩm thực và biển…"
                     />
                   </label>
-                  <p>
-                    Các lựa chọn ở trên quyết định lịch trình. Mô tả được lưu
-                    cùng chuyến đi, chưa được AI diễn giải.
-                  </p>
                 </section>
               )}
               {step === 3 && suggestion && (
@@ -508,11 +1064,6 @@ export function TripPlannerWizard() {
                     Chi phí đã có dự toán:{" "}
                     {(totalCents / 100).toLocaleString("vi-VN")} VND · {missing}{" "}
                     hoạt động chưa có giá.
-                  </p>
-                  <p>
-                    {budget
-                      ? `Ngân sách ${Number(budget).toLocaleString("vi-VN")} VND · ${totalCents > Number(budget) * 100 ? "Phần đã biết vượt ngân sách" : missing ? "Chưa đủ giá để kết luận phù hợp ngân sách" : "Phần đã nhập nằm trong ngân sách; chưa gồm các chi phí phát sinh"}`
-                      : "Chưa đặt ngân sách."}
                   </p>
                   <p>Lưu lịch trình không đặt phòng, giữ bàn hay mua vé.</p>
                   {attempt && !saved && (
@@ -698,13 +1249,22 @@ export function TripPlannerWizard() {
                   </button>
                 )}
                 {saved ? (
-                  <button
-                    type="button"
-                    className="button primary"
-                    onClick={() => dialog.current?.close()}
-                  >
-                    Hoàn tất
-                  </button>
+                  <>
+                    <Link
+                      className="button secondary"
+                      href={`/trips/${saved}`}
+                      onClick={() => dialog.current?.close()}
+                    >
+                      Quản lý chuyến đi
+                    </Link>
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => dialog.current?.close()}
+                    >
+                      Hoàn tất
+                    </button>
+                  </>
                 ) : (
                   <button className="button primary" disabled={busy}>
                     {busy

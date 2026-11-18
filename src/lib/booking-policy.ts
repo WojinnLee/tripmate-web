@@ -1,5 +1,6 @@
 type CancellationBooking = {
   status: string;
+  payments?: { status: string; amount: { toString(): string } }[];
   items: { start_date: Date; reservation?: { start_minute: number } | null }[];
 };
 
@@ -24,6 +25,7 @@ export function withBookingPolicy<T extends CancellationBooking>(booking: T, now
     ...booking,
     cancellation: {
       canCancel,
+      refundEligibleAmount: canCancel ? booking.payments?.find(p => p.status === "PAID")?.amount.toString() ?? "0" : "0",
       deadline: cutoff === null ? null : new Date(cutoff).toISOString(),
       reason,
       policy: cancellationPolicy,

@@ -5,6 +5,8 @@ type Option = {
   available: boolean;
   reason?: string;
   totalAmount?: string | null;
+  originalTotalAmount?: string | null;
+  discountPercent?: number;
   currency?: string;
   name?: string;
   ticketType?: { name: string };
@@ -14,13 +16,18 @@ export type AvailabilityState = Record<
   number,
   { options?: Option[]; error?: string }
 >;
-export function useAvailability(ids: number[], service: string, query: string) {
+export function useAvailability(
+  ids: number[],
+  service: string,
+  query: string,
+  memberId: number | null = null,
+) {
   const [state, setState] = useState<{
     key: string;
     values: AvailabilityState;
   }>({ key: "", values: {} });
   const idKey = ids.join(",");
-  const key = `${service}:${idKey}:${query}`;
+  const key = `${service}:${idKey}:${query}:${memberId ?? "guest"}`;
   useEffect(() => {
     if (!query || !idKey) return;
     const controller = new AbortController();
@@ -82,19 +89,19 @@ export function Availability({
 }) {
   if (!enabled)
     return (
-      <p className="availability">
+      <p className="availability is-idle sr-only">
         Chọn đủ ngày và số lượng để kiểm tra còn chỗ.
       </p>
     );
   if (!state)
     return (
-      <p className="availability" role="status">
+      <p className="availability is-loading" role="status">
         Đang kiểm tra còn chỗ…
       </p>
     );
   if (state.error)
     return (
-      <p className="availability" role="status">
+      <p className="availability is-error" role="status">
         {state.error}
       </p>
     );
@@ -107,9 +114,14 @@ export function Availability({
       Number.isFinite(Number(o.totalAmount)) &&
       Number(o.totalAmount) >= 0,
   );
+  const statusClass = !options.length
+    ? "is-unconfigured"
+    : available.length
+      ? "is-available"
+      : "is-unavailable";
   return (
-    <div className="availability">
-      <strong>
+    <div className={`availability ${statusClass}`}>
+      <strong className="availability-headline">
         {!options.length
           ? "Chưa cấu hình khả dụng"
           : available.length
@@ -117,7 +129,7 @@ export function Availability({
             : "Không có lựa chọn khả dụng"}
       </strong>
       {!available.length && options.length > 0 && (
-        <p>
+        <p className="availability-reason">
           {[
             ...new Set(
               options.map(
@@ -128,22 +140,29 @@ export function Availability({
         </p>
       )}
       {priced.length > 0 ? (
-        <p>
-          Tổng từ{" "}
-          {Math.min(...priced.map((o) => Number(o.totalAmount))).toLocaleString(
-            "vi-VN",
-          )}{" "}
-          VND theo cấu hình TripMate
+        <p className="availability-price">
+          <span>Tổng từ</span>{" "}
+          <strong>
+            {Math.min(...priced.map((o) => Number(o.totalAmount))).toLocaleString(
+              "vi-VN",
+            )}{" "}
+            VND
+          </strong>{" "}
+          <span>
+            {priced.some((o) => o.discountPercent === 5)
+              ? "· Đã giảm 5% thành viên"
+              : "theo cấu hình TripMate"}
+          </span>
         </p>
       ) : (
-        <p>
+        <p className="availability-reason">
           {service === "restaurants"
             ? "Tiền ăn chưa bao gồm; giữ bàn không trả trước."
             : "Chưa có giá khả dụng cho lựa chọn này."}
         </p>
       )}
       {service === "hotels" && (
-        <p>
+        <p className="availability-note">
           Giá tính theo số phòng và toàn kỳ lưu trú. Xem chi tiết để kiểm tra sức chứa và chọn phòng.
         </p>
       )}

@@ -485,6 +485,11 @@ model payments {
   updated_at            DateTime      @updatedAt @db.DateTime(3)
   booking               bookings      @relation(fields: [booking_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   history               payment_status_history[]
+  attempts              payment_attempts[]
+  provider_sessions     payment_provider_sessions[]
+  events                payment_events[]
+  refunds               payment_refunds[]
+  flow_history          payment_flow_history[]
 }
 
 model payment_status_history {
@@ -572,4 +577,79 @@ model trip_bookings {
   booking    bookings @relation(fields: [booking_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   @@id([trip_id, booking_id])
   @@index([booking_id])
+}
+
+
+model payment_attempts {
+  id String @id @db.Char(36)
+  payment_id Int
+  request_key String @db.VarChar(100)
+  reference String @unique @db.VarChar(100)
+  provider String @db.VarChar(30)
+  status String @default("AWAITING_CONFIRMATION") @db.VarChar(30)
+  amount Decimal @db.Decimal(14, 2)
+  currency String @db.Char(3)
+  expires_at DateTime @db.DateTime(3)
+  transaction_reference String? @unique @db.VarChar(100)
+  paid_at DateTime? @db.DateTime(3)
+  created_at DateTime @default(now()) @db.DateTime(3)
+  updated_at DateTime @updatedAt @db.DateTime(3)
+  payment payments @relation(fields:[payment_id], references:[id], onDelete:Restrict,onUpdate:NoAction)
+  @@unique([payment_id,request_key])
+  @@index([payment_id,created_at])
+}
+model payment_provider_sessions {
+  operation_id String @id @db.Char(36)
+  payment_id Int
+  kind String @db.VarChar(20)
+  status String @db.VarChar(30)
+  amount Decimal @db.Decimal(14, 2)
+  currency String @db.Char(3)
+  reference String @unique @db.VarChar(100)
+  original_reference String? @db.VarChar(100)
+  expires_at DateTime? @db.DateTime(3)
+  transaction_reference String? @unique @db.VarChar(100)
+  scenario String @default("SUCCESS") @db.VarChar(30)
+  polls_remaining Int @default(0)
+  version Int @default(0)
+  created_at DateTime @default(now()) @db.DateTime(3)
+  updated_at DateTime @updatedAt @db.DateTime(3)
+  payment payments @relation(fields:[payment_id], references:[id], onDelete:Restrict,onUpdate:NoAction)
+  @@index([payment_id])
+}
+model payment_events {
+  id String @id @db.VarChar(100)
+  payment_id Int
+  operation_id String @db.Char(36)
+  kind String @db.VarChar(20)
+  payload Json
+  created_at DateTime @default(now()) @db.DateTime(3)
+  payment payments @relation(fields:[payment_id], references:[id], onDelete:Restrict,onUpdate:NoAction)
+  @@index([payment_id])
+}
+model payment_refunds {
+  id String @id @db.Char(36)
+  payment_id Int @unique
+  request_key String @db.VarChar(100)
+  reference String @unique @db.VarChar(100)
+  original_reference String @db.VarChar(100)
+  transaction_reference String? @unique @db.VarChar(100)
+  amount Decimal @db.Decimal(14, 2)
+  currency String @db.Char(3)
+  status String @default("PENDING") @db.VarChar(30)
+  retry_count Int @default(0)
+  created_at DateTime @default(now()) @db.DateTime(3)
+  updated_at DateTime @updatedAt @db.DateTime(3)
+  payment payments @relation(fields:[payment_id], references:[id], onDelete:Restrict,onUpdate:NoAction)
+}
+model payment_flow_history {
+  id Int @id @default(autoincrement())
+  payment_id Int
+  operation_id String @db.Char(36)
+  kind String @db.VarChar(20)
+  status String @db.VarChar(30)
+  source String @db.VarChar(30)
+  created_at DateTime @default(now()) @db.DateTime(3)
+  payment payments @relation(fields:[payment_id], references:[id], onDelete:Restrict,onUpdate:NoAction)
+  @@index([payment_id,created_at])
 }

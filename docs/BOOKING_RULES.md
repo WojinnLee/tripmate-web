@@ -60,21 +60,33 @@ PENDING hiện giữ tồn đến khi bị hủy/hoàn tất; chưa có tự đ�
 
 ## Thanh toán và hoàn tiền
 
-Một booking có tối đa một payment toàn bộ số tiền (unique booking_id). Backend lấy amount và currency từ booking. Hai phương thức PAY_AT_SERVICE và INTERNAL đều chỉ tạo PENDING; không khẳng định đã thu tiền online.
+Một booking có tối đa một `payments` ghi nhận toàn bộ khoản phải thu (unique booking_id), số tiền/currency từ snapshot booking. Migration `202611050001_payment_flow` thêm các lần thử, phiên provider, sự kiện xác minh, yêu cầu hoàn và lịch sử; không tạo một hệ thống booking/payment tổng song song. Xem [PAYMENTS.md](PAYMENTS.md) cho cấu hình và ranh giới vận hành.
 
-| Hiện tại | Tiếp theo | Điều kiện |
-|---|---|---|
-| Chưa có payment | PENDING | Chủ đơn/Admin, booking PENDING/CONFIRMED, tổng > 0 |
-| PENDING | PAID | ADMIN, booking CONFIRMED, reference thu tiền thật và note |
-| PENDING | FAILED | ADMIN hoặc hủy booking chưa thu tiền |
-| FAILED | PENDING | Gửi lại yêu cầu cùng phương thức, booking còn nhận thanh toán |
-| PAID | REFUNDED | ADMIN sau khi booking CANCELLED, đã thực hiện hoàn tiền ngoài hệ thống và ghi note |
+Luồng khách hàng dùng `ONLINE` qua provider adapter, lưu trong payment_method `INTERNAL` để tương thích enum hiện có. Chỉ hiển thị phương thức thật sự được cấu hình. Các endpoint PAY_AT_SERVICE/Admin cũ dành cho việc ghi nhận thủ công vẫn được giữ; Admin không được đổi trực tiếp trạng thái của khoản thanh toán đã có provider attempt. Provider nội bộ không nối mạng thanh toán thật hoặc chuyển tiền thật.
 
-Mỗi thay đổi lưu payment_status_history có old/new status, changed_by, note và timestamp. Transaction_reference unique toàn hệ thống. Xác nhận PAID lặp cùng reference trả payment hiện tại, không nhân đôi lịch sử. Reference khác trên payment đã PAID bị từ chối. Amount phải bằng tổng booking, currency phải khớp.
+| Đối tượng | Hiện tại | Tiếp theo / điều kiện |
+| --- | --- | --- |
+| Attempt | AWAITING_CONFIRMATION | PROCESSING / SUCCEEDED / FAILED sau xác nhận; CANCELLED khi khách quay lại; EXPIRED khi hết hạn phiên |
+| Attempt | PROCESSING | SUCCEEDED / FAILED theo kết quả xác minh, hoặc CANCELLED nếu provider hủy được |
+| Attempt | FAILED / CANCELLED / EXPIRED | Kết thúc lần thử; có thể tạo lần mới khi booking còn hợp lệ; kết quả thu thành công đến muộn vẫn phải được đối chiếu |
+| Attempt | SUCCEEDED | Trạng thái thành công không bị callback cũ hạ xuống thất bại/hủy |
+| Payment tổng | PENDING / FAILED | PAID khi nhận và xác minh kết quả thành công đúng khoản phải thu |
+| Payment tổng | PAID | REFUNDED chỉ sau xác minh provider hoàn thành hoàn tiền |
+| Refund | PENDING | PROCESSING / SUCCEEDED / FAILED |
+| Refund | FAILED | Thử lại cùng yêu cầu gốc; không nhân đôi khoản hoàn |
+| Refund | SUCCEEDED | Kết thúc, không hoàn lần thứ hai |
 
-Hủy booking có payment PAID giữ trạng thái PAID để thể hiện **đang chờ quy trình hoàn tiền**. Chỉ Admin ghi REFUNDED sau khi thực sự hoàn tiền. REFUNDED không thực hiện chuyển tiền tự động. Payment PENDING của booking hủy chuyển FAILED trong cùng transaction. Không có thanh toán một phần, nhiều lần thu hoặc hoàn tiền một phần trong Phase 2.
+Create payment attempt kiểm tra chủ sở hữu, booking PENDING/CONFIRMED, tổng > 0 và provider hợp lệ. Khóa booking rồi tạo/tái sử dụng attempt theo idempotency key; phiên đang hợp lệ được dùng lại ngay cả khi khách refresh hoặc gửi key khác. Khởi tạo thành công chưa ghi nhận PAID. Không giữ transaction database trong khi chờ người dùng/provider.
 
-Dashboard nhóm tổng payment theo trạng thái và tiền tệ: PAID thể hiện khoản đang ghi nhận đã thu, REFUNDED thể hiện khoản đã hoàn. Không cộng PENDING vào doanh thu. Đây là thống kê nghiệp vụ nội bộ, chưa phải đối soát ngân hàng.
+Mọi kết quả provider được ký/xác minh bằng secret server, đối chiếu payment/booking/reference/amount/currency và xử lý event ID một lần trong transaction. Khóa booking thống nhất với hủy; tiền dùng Decimal. PAID trên booking PENDING chuyển booking sang CONFIRMED mà không giữ tồn lần nữa. Thất bại/hủy/hết hạn attempt không tự hủy booking hoặc hoàn tồn.
+
+Thời hạn payment session mặc định 900 giây (15 phút), khác thời hạn giữ chỗ booking: PENDING booking vẫn chưa tự hết hạn. Tra cứu lại xử lý kết quả chưa rõ; không lấy query `success=true`/`status=paid` làm bằng chứng. Mở lại URL đã thành công hoặc Back không tạo thêm thu tiền.
+
+Nếu booking đã hủy/giải phóng tồn trước khi kết quả thành công đến, server ghi nhận khoản thu và tạo yêu cầu hoàn 100%, không khôi phục booking hay giữ tồn lại. Với thanh toán online PAID còn điều kiện hủy, transaction hủy cũng lưu refund request cùng lúc hoàn tồn; provider xử lý sau commit. Khách xem dự kiến hoàn trước xác nhận hủy. Booking CANCELLED và refund SUCCEEDED là hai kết quả khác nhau.
+
+Refund chỉ lấy toàn bộ amount của payment gốc, unique payment_id và reference gốc, không nhận số tiền từ khách. Hủy lặp và retry refund không tạo yêu cầu hoàn thứ hai. Nếu provider hoàn thất bại, payment giữ PAID, booking vẫn CANCELLED và không khôi phục tồn; yêu cầu FAILED có thể thử lại an toàn. Không có thanh toán một phần, nhiều đợt hoặc phí phạt mới. Payment thủ công cũ không có provider capture vẫn theo quy trình hoàn thủ công Admin, không tự giả định tiền đã hoàn.
+
+Đơn 0 hoặc nhà hàng NO_PREPAYMENT hiển thị không yêu cầu thanh toán trước; không tạo payment/provider session 0 đồng và không đánh dấu tiền ăn đã trả. Dashboard không cộng PENDING vào khoản đã thu; số liệu provider nội bộ là dữ liệu phát triển, chưa phải đối soát ngân hàng hoặc doanh thu tiền thật.
 
 ## Trip Planner
 

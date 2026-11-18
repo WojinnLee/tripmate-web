@@ -23,24 +23,80 @@ export function createTrip(actor: Actor, input: z.infer<typeof tripSchema>) {
   const dates = datesBetween(input.startDate, input.endDate, true, 90);
   return transaction(async tx => {
     await validDestination(tx, input.destinationId);
-    return tx.trips.create({ data: { owner_id: actor.id, title: input.title, description: input.description, destination_id: input.destinationId, start_date: dbDate(input.startDate), end_date: dbDate(input.endDate), estimated_budget: input.estimatedBudget, currency: input.currency, status: input.status,
-      members: { create: { user_id: actor.id, role: "OWNER" } }, days: { create: dates.map((date, i) => ({ trip_date: date, day_number: i + 1 })) } }, include: { days: { orderBy: { day_number: "asc" } }, members: true } });
+    return tx.trips.create({
+      data: {
+        owner_id: actor.id, title: input.title, description: input.description, destination_id: input.destinationId, start_date: dbDate(input.startDate), end_date: dbDate(input.endDate), estimated_budget: input.estimatedBudget, currency: input.currency, status: input.status,
+        members: { create: { user_id: actor.id, role: "OWNER" } }, days: { create: dates.map((date, i) => ({ trip_date: date, day_number: i + 1 })) }
+      }, include: { days: { orderBy: { day_number: "asc" } }, members: true }
+    });
   });
 }
 export function listTrips(actor: Actor, skip: number, take: number) {
   return prisma.$transaction(async tx => {
     const where = { members: { some: { user_id: actor.id } } };
-    return { data: await tx.trips.findMany({ where, orderBy: { id: "desc" }, skip, take }), total: await tx.trips.count({ where }) };
+    const data = await tx.trips.findMany({
+      where,
+      orderBy: { id: "desc" },
+      skip,
+      take,
+      include: {
+        destination: { select: { id: true, name: true } },
+        members: { where: { user_id: actor.id }, select: { role: true } },
+        _count: { select: { days: true, members: true, bookings: true } },
+      },
+    });
+    return { data, total: await tx.trips.count({ where }) };
   }, { isolationLevel: "RepeatableRead" });
 }
 export function getTrip(actor: Actor, id: number) {
   return transaction(async tx => {
     await access(tx, actor, id, "read");
-    return tx.trips.findUniqueOrThrow({ where: { id }, include: {
-      days: { orderBy: { day_number: "asc" }, include: { items: { orderBy: [{ sort_order: "asc" }, { id: "asc" }] } } },
-      members: { select: { user_id: true, role: true, joined_at: true, user: { select: { full_name: true } } } },
-      bookings: { include: { booking: { select: { booking_code: true, total_amount: true, currency: true, status: true } } } },
-    } });
+    return tx.trips.findUniqueOrThrow({
+      where: { id }, include: {
+        destination: { select: { id: true, name: true } },
+        days: {
+          orderBy: { day_number: "asc" },
+          include: {
+            items: {
+              orderBy: [{ sort_order: "asc" }, { id: "asc" }],
+              include: {
+                place: {
+                  select: {
+                    id: true,
+                    name: true,
+                    kind: true,
+                    address_full: true,
+                    latitude: true,
+                    longitude: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        members: {
+          select: { user_id: true, role: true, joined_at: true, user: { select: { full_name: true, email: true } } },
+          orderBy: { joined_at: "asc" },
+        },
+        bookings: {
+          include: {
+            booking: {
+              select: {
+                id: true,
+                booking_code: true,
+                total_amount: true,
+                currency: true,
+                status: true,
+                items: {
+                  select: { id: true, service_name: true, option_name: true, service_type: true, start_date: true, end_date: true },
+                  orderBy: { id: "asc" },
+                },
+              },
+            },
+          },
+        },
+      }
+    });
   });
 }
 export function updateTrip(actor: Actor, id: number, input: z.infer<typeof tripPatchSchema>) {
@@ -118,15 +174,22 @@ export function reorderItems(actor: Actor, id: number, input: z.infer<typeof reo
   });
 }
 export function getMembers(actor: Actor, id: number) {
-  return transaction(async tx => { await access(tx, actor, id, "read"); return tx.trip_members.findMany({ where: { trip_id: id }, select: { user_id: true, role: true, joined_at: true, user: { select: { full_name: true } } }, orderBy: { joined_at: "asc" } }); });
+  return transaction(async tx => { await access(tx, actor, id, "read"); return tx.trip_members.findMany({ where: { trip_id: id }, select: { user_id: true, role: true, joined_at: true, user: { select: { full_name: true, email: true } } }, orderBy: { joined_at: "asc" } }); });
 }
 export function addMember(actor: Actor, id: number, input: z.infer<typeof memberSchema>) {
   return transaction(async tx => {
     const trip = await access(tx, actor, id, "owner", true);
-    if (input.userId === trip.owner_id) conflict("Không thay đổi vai trò OWNER");
-    requireFound(await tx.users.findFirst({ where: { id: input.userId, status: "ACTIVE" }, select: { id: true } }));
-    if (await tx.trip_members.count({ where: { trip_id: id } }) >= 100 && !await tx.trip_members.findUnique({ where: { trip_id_user_id: { trip_id: id, user_id: input.userId } } })) conflict("Tối đa 100 thành viên");
-    return tx.trip_members.upsert({ where: { trip_id_user_id: { trip_id: id, user_id: input.userId } }, create: { trip_id: id, user_id: input.userId, role: input.role }, update: { role: input.role } });
+    const target = input.userId !== undefined
+      ? requireFound(await tx.users.findFirst({ where: { id: input.userId, status: "ACTIVE" }, select: { id: true } }), "Không tìm thấy người dùng")
+      : requireFound(await tx.users.findFirst({ where: { email: input.email!, status: "ACTIVE" }, select: { id: true } }), "Không tìm thấy người dùng với email này");
+    if (target.id === trip.owner_id) conflict("Không thay đổi vai trò OWNER");
+    if (await tx.trip_members.count({ where: { trip_id: id } }) >= 100 && !await tx.trip_members.findUnique({ where: { trip_id_user_id: { trip_id: id, user_id: target.id } } })) conflict("Tối đa 100 thành viên");
+    return tx.trip_members.upsert({
+      where: { trip_id_user_id: { trip_id: id, user_id: target.id } },
+      create: { trip_id: id, user_id: target.id, role: input.role },
+      update: { role: input.role },
+      select: { user_id: true, role: true, joined_at: true, user: { select: { full_name: true, email: true } } },
+    });
   });
 }
 export function removeMember(actor: Actor, id: number, userId: number) {
@@ -189,15 +252,24 @@ export function createPlannedTrip(actor: Actor, input: z.infer<typeof plannedTri
     const ids = [...new Set(input.itinerary.flatMap(day => day.items.map(item => item.placeId)))];
     const count = await tx.places.count({ where: { id: { in: ids }, destination_id: input.destinationId } });
     if (count !== ids.length) conflict("Địa điểm không tồn tại hoặc không thuộc điểm đến đã chọn");
-    return tx.trips.create({ data: {
-      owner_id: actor.id, title: input.title, description: receipt + (input.description ?? "").replace(receiptPattern, ""), destination_id: input.destinationId,
-      start_date: dbDate(input.startDate), end_date: dbDate(input.endDate), estimated_budget: input.estimatedBudget, currency: "VND", status: "DRAFT",
-      members: { create: { user_id: actor.id, role: "OWNER" } },
-      days: { create: input.itinerary.map((day, i) => ({ trip_date: dbDate(day.date), day_number: i + 1,
-        items: { create: day.items.map((item, order) => ({ place_id: item.placeId, title: item.title,
-          note: item.note + (item.estimatedCost === null ? "\n[Chưa có dự toán; chưa bao gồm trong tổng chi phí.]" : "\n[Dự toán do người dùng xác nhận, không phải giá booking.]"),
-          start_minute: item.startTime, end_minute: item.endTime, sort_order: order, estimated_cost: item.estimatedCost ?? "0" })) }
-      })) }
-    }, include: { days: { include: { items: true }, orderBy: { day_number: "asc" } } } });
+    return tx.trips.create({
+      data: {
+        owner_id: actor.id, title: input.title, description: receipt + (input.description ?? "").replace(receiptPattern, ""), destination_id: input.destinationId,
+        start_date: dbDate(input.startDate), end_date: dbDate(input.endDate), estimated_budget: input.estimatedBudget, currency: "VND", status: "DRAFT",
+        members: { create: { user_id: actor.id, role: "OWNER" } },
+        days: {
+          create: input.itinerary.map((day, i) => ({
+            trip_date: dbDate(day.date), day_number: i + 1,
+            items: {
+              create: day.items.map((item, order) => ({
+                place_id: item.placeId, title: item.title,
+                note: item.note + (item.estimatedCost === null ? "\n[Chưa có dự toán; chưa bao gồm trong tổng chi phí.]" : "\n[Dự toán do người dùng xác nhận, không phải giá booking.]"),
+                start_minute: item.startTime, end_minute: item.endTime, sort_order: order, estimated_cost: item.estimatedCost ?? "0"
+              }))
+            }
+          }))
+        }
+      }, include: { days: { include: { items: true }, orderBy: { day_number: "asc" } } }
+    });
   });
 }

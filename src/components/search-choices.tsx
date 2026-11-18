@@ -2,10 +2,31 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "./ui/icon";
 import { api } from "@/lib/client-api";
+
 type Option = { value: string; label: string };
+
+const destinationCopy: Record<
+  string,
+  { label: string; placeholder: string }
+> = {
+  hotels: {
+    label: "Điểm đến",
+    placeholder: "Thành phố, khu vực...",
+  },
+  restaurants: {
+    label: "Địa điểm & món ăn",
+    placeholder: "Khu vực, món ăn, hoặc tên nhà hàng...",
+  },
+  attractions: {
+    label: "Điểm đến",
+    placeholder: "Thành phố hoặc điểm tham quan...",
+  },
+};
+
 function Choice({
   name,
   label,
+  placeholder,
   initialValue,
   options,
   editable = false,
@@ -18,6 +39,7 @@ function Choice({
 }: {
   name: string;
   label: string;
+  placeholder?: string;
   initialValue: string;
   options: Option[];
   editable?: boolean;
@@ -29,12 +51,14 @@ function Choice({
   className?: string;
 }) {
   const id = useId(),
-    root = useRef<HTMLDivElement>(null);
+    root = useRef<HTMLDivElement>(null),
+    inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initialValue),
     [open, setOpen] = useState(false),
     [active, setActive] = useState(-1),
     [filtering, setFiltering] = useState(false);
   const [placement, setPlacement] = useState({ above: false, height: 240 });
+
   function reveal() {
     const rect = root.current?.getBoundingClientRect();
     if (rect) {
@@ -48,6 +72,7 @@ function Choice({
     }
     setOpen(true);
   }
+
   const display = editable
     ? value
     : (options.find((o) => o.value === value)?.label ??
@@ -63,6 +88,7 @@ function Choice({
     editable && filtering
       ? options.filter((o) => normalize(o.label).includes(normalize(value)))
       : options;
+
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
@@ -71,12 +97,14 @@ function Choice({
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
+
   useEffect(() => {
     if (open && active >= 0)
       document
         .getElementById(`${id}-option-${active}`)
         ?.scrollIntoView({ block: "nearest" });
   }, [open, active, id]);
+
   function select(option: Option) {
     setValue(option.value);
     onValueChange(option.value);
@@ -84,101 +112,138 @@ function Choice({
     setFiltering(false);
     setActive(-1);
   }
+
+  function clearValue() {
+    setValue("");
+    onValueChange("");
+    setFiltering(false);
+    setActive(-1);
+    inputRef.current?.focus();
+    reveal();
+  }
+
   return (
     <div
-      className={`search-field search-choice ${className}`}
+      className={`search-segment search-choice ${open ? "is-open" : ""} ${className}`}
       ref={root}
+      onClick={() => inputRef.current?.focus()}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
     >
-      <label htmlFor={id}>
-        {icon && <Icon name={icon} />} {label}
-      </label>
-      <input type="hidden" name={name} value={value} />
-      <div className="choice-input-row">
-        <input
-          id={id}
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={`${id}-list`}
-          aria-autocomplete={editable ? "list" : "none"}
-          aria-activedescendant={
-            open && active >= 0 && visible[active]
-              ? `${id}-option-${active}`
-              : undefined
-          }
-          autoComplete="off"
-          readOnly={!editable}
-          value={display}
-          placeholder={editable ? "Thành phố, khu vực…" : undefined}
-          maxLength={255}
-          onFocus={() => {
-            reveal();
-            setFiltering(false);
-          }}
-          onClick={() => {
-            reveal();
-            setFiltering(false);
-          }}
-          onChange={(e) => {
-            e.stopPropagation();
-            setValue(e.target.value);
-            onValueChange(e.target.value);
-            setFiltering(true);
-            reveal();
-            setActive(-1);
-          }}
-          onKeyDown={(e) => {
-            if (!editable && !open && (e.key === "Enter" || e.key === " ")) {
-              e.preventDefault();
-              reveal();
-              setActive(0);
-              return;
+      {icon && (
+        <span className="segment-icon" aria-hidden="true">
+          <Icon name={icon} size={18} />
+        </span>
+      )}
+      <div className="segment-content">
+        <label className="segment-label" htmlFor={id}>
+          {label}
+        </label>
+        <input type="hidden" name={name} value={value} />
+        <div className="choice-input-row">
+          <input
+            ref={inputRef}
+            id={id}
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={`${id}-list`}
+            aria-autocomplete={editable ? "list" : "none"}
+            aria-activedescendant={
+              open && active >= 0 && visible[active]
+                ? `${id}-option-${active}`
+                : undefined
             }
-            if (e.key === "Escape") {
-              e.preventDefault();
-              setOpen(false);
+            autoComplete="off"
+            readOnly={!editable}
+            value={display}
+            placeholder={editable ? placeholder : undefined}
+            maxLength={255}
+            onFocus={() => {
+              reveal();
+              setFiltering(false);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              reveal();
+              setFiltering(false);
+            }}
+            onChange={(e) => {
+              e.stopPropagation();
+              setValue(e.target.value);
+              onValueChange(e.target.value);
+              setFiltering(true);
+              reveal();
               setActive(-1);
-            }
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              reveal();
-              setActive((a) =>
-                visible.length
-                  ? a < 0
-                    ? e.key === "ArrowDown"
-                      ? 0
-                      : visible.length - 1
-                    : (a + (e.key === "ArrowDown" ? 1 : -1) + visible.length) %
-                      visible.length
-                  : -1,
-              );
-            }
-            if (open && (e.key === "Home" || e.key === "End") && !editable) {
-              e.preventDefault();
-              setActive(e.key === "Home" ? 0 : visible.length - 1);
-            }
-            if (open && e.key === "Enter") {
-              e.preventDefault();
-              if (active >= 0 && visible[active]) select(visible[active]);
-              else setOpen(false);
-            }
-          }}
-        />
-        <Icon name="expand" size={16} />
+            }}
+            onKeyDown={(e) => {
+              if (!editable && !open && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                reveal();
+                setActive(0);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setOpen(false);
+                setActive(-1);
+              }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                reveal();
+                setActive((a) =>
+                  visible.length
+                    ? a < 0
+                      ? e.key === "ArrowDown"
+                        ? 0
+                        : visible.length - 1
+                      : (a +
+                          (e.key === "ArrowDown" ? 1 : -1) +
+                          visible.length) %
+                        visible.length
+                    : -1,
+                );
+              }
+              if (open && (e.key === "Home" || e.key === "End") && !editable) {
+                e.preventDefault();
+                setActive(e.key === "Home" ? 0 : visible.length - 1);
+              }
+              if (open && e.key === "Enter") {
+                e.preventDefault();
+                if (active >= 0 && visible[active]) select(visible[active]);
+                else setOpen(false);
+              }
+            }}
+          />
+          {editable && value ? (
+            <button
+              type="button"
+              className="segment-clear-btn"
+              aria-label="Xóa điểm đến"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation();
+                clearValue();
+              }}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          ) : (
+            !editable && <Icon name="expand" size={16} />
+          )}
+        </div>
       </div>
       {open && (
         <div
           className="choice-popover"
           style={
             placement.above
-              ? { top: "auto", bottom: "calc(100% + 8px)" }
+              ? { top: "auto", bottom: "calc(100% + 10px)" }
               : undefined
           }
         >
           <p className="choice-heading">
-            {editable ? "Điểm đến có trên TripMate" : "Chọn hạng khách sạn"}
+            {editable ? "Điểm đến phổ biến trên TripMate" : "Chọn hạng khách sạn"}
           </p>
           {loading && (
             <p className="choice-status" role="status">
@@ -235,6 +300,7 @@ function Choice({
     </div>
   );
 }
+
 export function DestinationChoice({
   service,
   initialValue,
@@ -250,6 +316,7 @@ export function DestinationChoice({
       error?: boolean;
     } | null>(null),
     [retry, setRetry] = useState(0);
+
   useEffect(() => {
     const controller = new AbortController();
     api<{ id: number; name: string }[]>(
@@ -268,11 +335,15 @@ export function DestinationChoice({
       });
     return () => controller.abort();
   }, [service, retry]);
+
   const current = data?.service === service ? data : null;
+  const copy = destinationCopy[service] ?? destinationCopy.hotels;
+
   return (
     <Choice
       name="region"
-      label="Bạn muốn đi đâu?"
+      label={copy.label}
+      placeholder={copy.placeholder}
       icon="place"
       className="destination-field"
       editable
@@ -285,6 +356,7 @@ export function DestinationChoice({
     />
   );
 }
+
 export function StarChoice({
   initialValue,
   onValueChange,

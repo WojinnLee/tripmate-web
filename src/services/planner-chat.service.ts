@@ -1,0 +1,938 @@
+import { prisma } from "@/lib/prisma";
+import type {
+  ChatItinerary,
+  ChatItineraryDay,
+  ChatMemory,
+  ChatPlannerResponse,
+  ChatTimelineActivity,
+} from "@/lib/validations/planner";
+
+type DbDestination = { id: number; name: string };
+
+type DbCandidatePlace = {
+  id: number;
+  name: string;
+  kind: "HOTEL" | "RESTAURANT" | "ATTRACTION";
+  description: string | null;
+  attraction_details: {
+    ticket_types: { price: { toNumber?: () => number } | number }[];
+    attraction_categories: { name: string };
+  } | null;
+  restaurant_details: {
+    cuisine_text: string | null;
+    average_cost_per_person: { toNumber?: () => number } | number | null;
+    currency: string | null;
+  } | null;
+  hotel_details: {
+    star_rating: number | null;
+  } | null;
+};
+
+function foldVietnamese(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .trim();
+}
+
+function toNum(v: unknown): number | null {
+  if (v == null) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof (v as { toNumber?: () => number }).toNumber === "function") {
+    const n = (v as { toNumber: () => number }).toNumber();
+    return Number.isFinite(n) ? n : null;
+  }
+  const parsed = Number(v);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+const KNOWN_EXTRA_DESTINATIONS = [
+  "Đà Lạt",
+  "Phú Quốc",
+  "Sa Pa",
+  "Nha Trang",
+  "Hà Giang",
+  "Ninh Bình",
+  "Quy Nhơn",
+  "Vũng Tàu",
+  "Phan Thiết",
+  "Mũi Né",
+  "Côn Đảo",
+  "Tam Đảo",
+  "Mộc Châu",
+  "Mai Châu",
+  "Hội An",
+  "Đà Nẵng",
+  "Huế",
+  "Hạ Long",
+  "Hà Nội",
+  "TP.HCM",
+  "Cần Thơ",
+];
+
+function extractMemory(
+  userText: string,
+  prev: ChatMemory,
+  dbDestinations: DbDestination[],
+): ChatMemory {
+  const folded = foldVietnamese(userText);
+  const next: ChatMemory = {
+    destinationName: prev.destinationName,
+    destinationId: prev.destinationId,
+    days: prev.days,
+    companions: prev.companions,
+    budgetVnd: prev.budgetVnd,
+    preferences: [...prev.preferences],
+    dislikes: [...prev.dislikes],
+  };
+
+  // 1. Destination extraction (DB first, then common Vietnamese destinations)
+  const sortedDb = [...dbDestinations].sort(
+    (a, b) => b.name.length - a.name.length,
+  );
+  let matchedDb = sortedDb.find((d) => folded.includes(foldVietnamese(d.name)));
+  if (!matchedDb) {
+    if (/\b(sai gon|tp\.?\s*hcm|ho chi minh)\b/.test(folded)) {
+      next.destinationName = "TP.HCM";
+      next.destinationId = null;
+    } else if (/\bsapa\b/.test(folded)) {
+      next.destinationName = "Sa Pa";
+      next.destinationId = null;
+    } else {
+      const extra = KNOWN_EXTRA_DESTINATIONS.find((name) =>
+        folded.includes(foldVietnamese(name)),
+      );
+      if (extra) {
+        matchedDb = sortedDb.find(
+          (d) => foldVietnamese(d.name) === foldVietnamese(extra),
+        );
+        next.destinationName = matchedDb?.name ?? extra;
+        next.destinationId = matchedDb?.id ?? null;
+      }
+    }
+  } else {
+    next.destinationName = matchedDb.name;
+    next.destinationId = matchedDb.id;
+  }
+
+  // 2. Duration extraction
+  const dayNightMatch =
+    folded.match(/(\d{1,2})\s*(?:ngay|n)\s*\d{0,2}\s*(?:dem|d)?/) ??
+    folded.match(/(\d{1,2})\s*n\s*\d{1,2}\s*d/);
+  if (dayNightMatch) {
+    const parsedDays = Number(dayNightMatch[1]);
+    if (parsedDays >= 1 && parsedDays <= 14) next.days = parsedDays;
+  } else if (/\bcuoi tuan\b/.test(folded)) {
+    next.days = 2;
+  } else if (/\b1 tuan\b|\bmot tuan\b/.test(folded)) {
+    next.days = 7;
+  } else if (/\btrong ngay\b|\b1 ngay\b|\bmot ngay\b/.test(folded)) {
+    next.days = 1;
+  }
+
+  // 3. Companions extraction
+  if (/ban gai|nguoi yeu|ban trai/.test(folded)) {
+    next.companions = folded.includes("ban trai")
+      ? "cùng bạn trai"
+      : "cùng bạn gái";
+  } else if (/vo chong|cap doi|2 nguoi|hai nguoi/.test(folded)) {
+    next.companions = "cặp đôi (2 người)";
+  } else if (/gia dinh|ba me|bo me|con nho/.test(folded)) {
+    next.companions = "cùng gia đình";
+  } else if (/nhom ban|ban be|hoi ban/.test(folded)) {
+    next.companions = "cùng nhóm bạn";
+  } else if (/mot minh|solo|tu tuc 1 nguoi/.test(folded)) {
+    next.companions = "đi một mình";
+  }
+
+  // 4. Budget extraction
+  const millionMatch = folded.match(
+    /(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|m)\b/,
+  );
+  const kMatch = folded.match(/(\d{3,5})\s*k\b/);
+  const fullVndMatch = folded.match(/(\d{1,3}(?:[.,]\d{3}){2,3})\s*(?:d|vnd|dong)?/);
+  if (millionMatch) {
+    const val = Number(millionMatch[1].replace(",", "."));
+    if (Number.isFinite(val) && val > 0) {
+      next.budgetVnd = Math.round(val * 1_000_000);
+    }
+  } else if (kMatch) {
+    const val = Number(kMatch[1]);
+    if (Number.isFinite(val) && val > 0) {
+      next.budgetVnd = Math.round(val * 1_000);
+    }
+  } else if (fullVndMatch) {
+    const val = Number(fullVndMatch[1].replace(/[.,]/g, ""));
+    if (Number.isFinite(val) && val >= 100_000) {
+      next.budgetVnd = val;
+    }
+  } else if (/khong gioi han|linh hoat|thoai mai|tuy y/.test(folded)) {
+    next.budgetVnd = 0;
+  }
+
+  // 5. Preferences & Dislikes extraction
+  const hasSunsetPineCafe =
+    /ca phe.*hoang hon|hoang hon.*ca phe|ca phe.*doi thong|doi thong.*ca phe/.test(
+      folded,
+    );
+  const prefPatterns: [RegExp, string][] = [
+    [
+      /ca phe.*hoang hon|hoang hon.*ca phe|ca phe.*doi thong|doi thong.*ca phe/,
+      "Cà phê view hoàng hôn đồi thông",
+    ],
+    [/lau ga la e/, "Lẩu gà lá é"],
+    [/hai san/, "Hải sản địa phương"],
+    [/am thuc|dac san|an uong|quan ngon/, "Ẩm thực địa phương"],
+    [/san may/, "Săn mây sáng sớm"],
+    [/bien|dao|vinh/, "Biển & dạo bãi cát"],
+    [/yen tinh|chill|nhe nhang|thu gian/, "Không gian yên tĩnh"],
+    [/di tich|co do|lich su|bao tang|chua/, "Di tích & văn hóa"],
+  ];
+  for (const [re, label] of prefPatterns) {
+    if (re.test(folded) && !next.preferences.includes(label)) {
+      next.preferences.push(label);
+    }
+  }
+  if (!hasSunsetPineCafe) {
+    if (/ca phe|cafe/.test(folded) && !next.preferences.includes("Quán cà phê chill")) {
+      next.preferences.push("Quán cà phê chill");
+    }
+    if (/hoang hon/.test(folded) && !next.preferences.includes("Ngắm hoàng hôn")) {
+      next.preferences.push("Ngắm hoàng hôn");
+    }
+    if (/doi thong|rung thong/.test(folded) && !next.preferences.includes("Đồi thông & thiên nhiên")) {
+      next.preferences.push("Đồi thông & thiên nhiên");
+    }
+  }
+
+  const dislikePatterns: [RegExp, string][] = [
+    [/khong thich.*dong|tranh.*dong|it nguoi|khong.*dong duc/, "Tránh chỗ quá đông đúc"],
+    [/khong thich.*on|tranh.*on ao/, "Tránh nơi ồn ào"],
+    [/it di chuyen|khong di xa|gan trung tam/, "Hạn chế di chuyển xa"],
+  ];
+  for (const [re, label] of dislikePatterns) {
+    if (re.test(folded) && !next.dislikes.includes(label)) {
+      next.dislikes.push(label);
+    }
+  }
+
+  return next;
+}
+
+function partyFactorOf(companions: string | null): number {
+  if (!companions) return 2;
+  if (companions.includes("một mình")) return 1;
+  if (companions.includes("gia đình") || companions.includes("nhóm")) return 4;
+  return 2;
+}
+
+function formatVnd(n: number): string {
+  return `${Math.round(n).toLocaleString("vi-VN")} ₫`;
+}
+
+function scorePlaceForPreferences(
+  place: DbCandidatePlace,
+  preferences: string[],
+  dislikes: string[],
+): number {
+  const hay = foldVietnamese(
+    [
+      place.name,
+      place.description ?? "",
+      place.attraction_details?.attraction_categories.name ?? "",
+      place.restaurant_details?.cuisine_text ?? "",
+    ].join(" "),
+  );
+  let score = 0;
+  for (const pref of preferences) {
+    const tokens = foldVietnamese(pref)
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    for (const tk of tokens) {
+      if (hay.includes(tk)) score += 2;
+    }
+  }
+  const avoidsCrowds = dislikes.some((d) => foldVietnamese(d).includes("dong"));
+  if (avoidsCrowds) {
+    if (/cho dem|bar|pub|cong vien nuoc|3d/.test(hay)) score -= 4;
+    if (/cafe|ca phe|gallery|doi|thac|ho|chua|plantation|vuon|museum|bao tang/.test(hay)) {
+      score += 3;
+    }
+  }
+  return score;
+}
+
+async function fetchDbPlaces(
+  destinationId: number | null,
+): Promise<{
+  hotels: DbCandidatePlace[];
+  restaurants: DbCandidatePlace[];
+  attractions: DbCandidatePlace[];
+}> {
+  if (!destinationId) return { hotels: [], restaurants: [], attractions: [] };
+  const groups = (await Promise.all(
+    ["HOTEL", "RESTAURANT", "ATTRACTION"].map((kind) =>
+      prisma.places.findMany({
+        where: { destination_id: destinationId, kind },
+        take: 30,
+        orderBy: { id: "asc" },
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          description: true,
+          attraction_details: {
+            select: {
+              ticket_types: {
+                where: { status: "ACTIVE", currency: "VND" },
+                orderBy: { price: "asc" },
+                take: 1,
+                select: { price: true },
+              },
+              attraction_categories: { select: { name: true } },
+            },
+          },
+          restaurant_details: {
+            select: {
+              cuisine_text: true,
+              average_cost_per_person: true,
+              currency: true,
+            },
+          },
+          hotel_details: {
+            select: { star_rating: true },
+          },
+        },
+      }),
+    ),
+  )) as [DbCandidatePlace[], DbCandidatePlace[], DbCandidatePlace[]];
+  return { hotels: groups[0], restaurants: groups[1], attractions: groups[2] };
+}
+
+function buildCuratedSpotIfNeeded(
+  destinationName: string,
+  preferences: string[],
+  avoidsCrowds: boolean,
+  party: number,
+  dayNumber: number,
+  period: "Sáng" | "Chiều" | "Tối",
+): ChatTimelineActivity | null {
+  const destFolded = foldVietnamese(destinationName);
+  const prefFolded = foldVietnamese(preferences.join(" "));
+
+  if (destFolded.includes("da lat")) {
+    if (
+      dayNumber === 1 &&
+      period === "Chiều" &&
+      (prefFolded.includes("ca phe") || prefFolded.includes("hoang hon"))
+    ) {
+      return {
+        period: "Chiều",
+        startTime: "16:00",
+        endTime: "18:00",
+        title: "Tiệm cà phê đồi thông ngắm hoàng hôn (khu Trại Mát / Xuân Thọ)",
+        note: "Nằm trên triền đồi thông thoáng đãng, ít ồn ào, ngắm trọn hoàng hôn buông xuống thung lũng.",
+        tags: ["View hoàng hôn", "Yên tĩnh"],
+        estimatedCostVnd: 130_000 * party,
+        placeId: null,
+        serviceKind: null,
+      };
+    }
+    if (
+      dayNumber === 1 &&
+      period === "Tối" &&
+      prefFolded.includes("lau ga la e")
+    ) {
+      return {
+        period: "Tối",
+        startTime: "19:00",
+        endTime: "20:45",
+        title: "Thưởng thức Lẩu gà lá é nóng hổi",
+        note: "Nước dùng thanh cay nhẹ mùi lá é, đi sớm trước 19h để không phải chờ bàn đông.",
+        tags: ["Đặc sản", "Bữa tối"],
+        estimatedCostVnd: 200_000 * party,
+        placeId: null,
+        serviceKind: null,
+      };
+    }
+    if (dayNumber === 2 && period === "Sáng" && avoidsCrowds) {
+      return {
+        period: "Sáng",
+        startTime: "08:00",
+        endTime: "10:45",
+        title: "Dạo rừng thông & Hồ Tuyền Lâm buổi sớm",
+        note: "Không khí trong lành, mặt hồ tĩnh lặng tách biệt khỏi khu trung tâm đông đúc.",
+        tags: ["Yên tĩnh", "Thiên nhiên"],
+        estimatedCostVnd: 60_000 * party,
+        placeId: null,
+        serviceKind: null,
+      };
+    }
+  }
+
+  if (destFolded.includes("sa pa")) {
+    if (dayNumber === 1 && period === "Sáng" && prefFolded.includes("san may")) {
+      return {
+        period: "Sáng",
+        startTime: "06:30",
+        endTime: "09:30",
+        title: "Săn mây sáng sớm khu vực đèo Ô Quy Hồ / Hàm Rồng",
+        note: "Đón biển mây bồng bềnh lúc bình minh trong không khí se lạnh vùng cao.",
+        tags: ["Săn mây", "View đẹp"],
+        estimatedCostVnd: 100_000 * party,
+        placeId: null,
+        serviceKind: null,
+      };
+    }
+    if (dayNumber === 1 && period === "Tối") {
+      return {
+        period: "Tối",
+        startTime: "19:00",
+        endTime: "20:45",
+        title: "Thưởng thức Lẩu cá hồi / cá tầm Sa Pa",
+        note: "Món đặc sản ấm nóng đặc trưng giữa tiết trời sương lạnh.",
+        tags: ["Đặc sản", "Bữa tối"],
+        estimatedCostVnd: 260_000 * party,
+        placeId: null,
+        serviceKind: null,
+      };
+    }
+  }
+
+  return null;
+}
+
+function buildFallbackItinerary(
+  memory: ChatMemory,
+  dbPool: {
+    hotels: DbCandidatePlace[];
+    restaurants: DbCandidatePlace[];
+    attractions: DbCandidatePlace[];
+  },
+): ChatItinerary {
+  const destName = memory.destinationName ?? "Việt Nam";
+  const daysCount = memory.days ?? 2;
+  const companions = memory.companions ?? "2 người";
+  const party = partyFactorOf(memory.companions);
+  const avoidsCrowds = memory.dislikes.some((d) =>
+    foldVietnamese(d).includes("dong"),
+  );
+
+  const attractions = [...dbPool.attractions].sort(
+    (a, b) =>
+      scorePlaceForPreferences(b, memory.preferences, memory.dislikes) -
+      scorePlaceForPreferences(a, memory.preferences, memory.dislikes),
+  );
+  const restaurants = [...dbPool.restaurants].sort(
+    (a, b) =>
+      scorePlaceForPreferences(b, memory.preferences, memory.dislikes) -
+      scorePlaceForPreferences(a, memory.preferences, memory.dislikes),
+  );
+  const hotels = [...dbPool.hotels];
+
+  let attrIdx = 0;
+  let restIdx = 0;
+
+  const days: ChatItineraryDay[] = [];
+  let totalEstimatedVnd = 0;
+
+  // Budget allocation awareness: keep per-person costs proportional to budget
+  const targetDaily =
+    memory.budgetVnd && memory.budgetVnd > 0
+      ? Math.round((memory.budgetVnd * 0.6) / daysCount)
+      : 1_200_000;
+  const maxMealCost =
+    memory.budgetVnd && memory.budgetVnd > 0
+      ? Math.min(360_000, Math.max(180_000, Math.round(targetDaily * 0.35)))
+      : 350_000;
+
+  for (let d = 1; d <= daysCount; d++) {
+    const activities: ChatTimelineActivity[] = [];
+
+    // Morning
+    const curatedMorning = buildCuratedSpotIfNeeded(
+      destName,
+      memory.preferences,
+      avoidsCrowds,
+      party,
+      d,
+      "Sáng",
+    );
+    if (curatedMorning) {
+      activities.push(curatedMorning);
+    } else if (attrIdx < attractions.length) {
+      const p = attractions[attrIdx++];
+      const ticket = toNum(p.attraction_details?.ticket_types[0]?.price);
+      const cost = ticket != null ? ticket * party : 80_000 * party;
+      activities.push({
+        period: "Sáng",
+        startTime: "08:30",
+        endTime: "11:00",
+        title: p.name,
+        note: avoidsCrowds
+          ? "Đi khung giờ sáng sớm để tận hưởng không gian thoáng đãng."
+          : "Điểm tham quan nổi bật phù hợp mở đầu ngày mới.",
+        tags: [
+          p.attraction_details?.attraction_categories.name ?? "Tham quan",
+          ...(avoidsCrowds ? ["Ít đông"] : []),
+        ].slice(0, 2),
+        estimatedCostVnd: cost,
+        placeId: p.id,
+        serviceKind: "ATTRACTION",
+      });
+    } else {
+      activities.push({
+        period: "Sáng",
+        startTime: "08:30",
+        endTime: "11:00",
+        title: `Khám phá điểm thiên nhiên & cà phê sáng tại ${destName}`,
+        note: avoidsCrowds
+          ? "Ưu tiên góc yên tĩnh ngắm cảnh buổi sáng."
+          : "Dạo phố và thưởng thức không khí buổi sớm.",
+        tags: ["Yên tĩnh", "Tham quan"],
+        estimatedCostVnd: 120_000 * party,
+        placeId: null,
+        serviceKind: null,
+      });
+    }
+
+    // Afternoon: either curated sunset cafe / attraction + lunch or afternoon stop
+    if (restIdx < restaurants.length) {
+      const r = restaurants[restIdx++];
+      const avg = toNum(r.restaurant_details?.average_cost_per_person);
+      const rawCost =
+        avg != null && r.restaurant_details?.currency === "VND"
+          ? avg * party
+          : maxMealCost;
+      const cost =
+        memory.budgetVnd && memory.budgetVnd > 0
+          ? Math.min(rawCost, maxMealCost)
+          : rawCost;
+      activities.push({
+        period: "Chiều",
+        startTime: "12:00",
+        endTime: "13:30",
+        title: r.name,
+        note: `Bữa trưa ${r.restaurant_details?.cuisine_text ?? "đặc sản địa phương"} nhẹ nhàng.`,
+        tags: ["Ẩm thực", "Bữa trưa"],
+        estimatedCostVnd: cost,
+        placeId: r.id,
+        serviceKind: "RESTAURANT",
+      });
+    }
+
+    const curatedAfternoon = buildCuratedSpotIfNeeded(
+      destName,
+      memory.preferences,
+      avoidsCrowds,
+      party,
+      d,
+      "Chiều",
+    );
+    if (curatedAfternoon) {
+      activities.push(curatedAfternoon);
+    } else if (attrIdx < attractions.length) {
+      const p = attractions[attrIdx++];
+      const ticket = toNum(p.attraction_details?.ticket_types[0]?.price);
+      const cost = ticket != null ? ticket * party : 90_000 * party;
+      activities.push({
+        period: "Chiều",
+        startTime: "15:00",
+        endTime: "17:30",
+        title: p.name,
+        note: memory.preferences.some((pr) => foldVietnamese(pr).includes("ca phe"))
+          ? "Kết hợp dừng chân thư giãn, ngắm cảnh chiều dịu mát."
+          : "Tham quan nhẹ nhàng buổi chiều, chụp ảnh hoàng hôn.",
+        tags: [avoidsCrowds ? "Yên tĩnh" : "View đẹp", "Buổi chiều"],
+        estimatedCostVnd: cost,
+        placeId: p.id,
+        serviceKind: "ATTRACTION",
+      });
+    } else {
+      activities.push({
+        period: "Chiều",
+        startTime: "15:30",
+        endTime: "17:30",
+        title: `Cà phê chill & ngắm hoàng hôn tại ${destName}`,
+        note: "Không gian mở thoáng gió, lý tưởng để trò chuyện buổi chiều.",
+        tags: ["View hoàng hôn", "Yên tĩnh"],
+        estimatedCostVnd: 110_000 * party,
+        placeId: null,
+        serviceKind: null,
+      });
+    }
+
+    // Evening
+    const curatedEvening = buildCuratedSpotIfNeeded(
+      destName,
+      memory.preferences,
+      avoidsCrowds,
+      party,
+      d,
+      "Tối",
+    );
+    if (curatedEvening) {
+      activities.push(curatedEvening);
+    } else if (restIdx < restaurants.length) {
+      const r = restaurants[restIdx++];
+      const avg = toNum(r.restaurant_details?.average_cost_per_person);
+      const rawCost =
+        avg != null && r.restaurant_details?.currency === "VND"
+          ? avg * party
+          : maxMealCost;
+      const cost =
+        memory.budgetVnd && memory.budgetVnd > 0
+          ? Math.min(rawCost, maxMealCost)
+          : rawCost;
+      activities.push({
+        period: "Tối",
+        startTime: "18:45",
+        endTime: "20:30",
+        title: r.name,
+        note: "Dùng bữa tối ấm cúng, tránh khung giờ cao điểm quá ồn.",
+        tags: ["Bữa tối", "Đặc sản"],
+        estimatedCostVnd: cost,
+        placeId: r.id,
+        serviceKind: "RESTAURANT",
+      });
+    } else if (d === 1 && hotels.length && daysCount > 1) {
+      const h = hotels[0];
+      const nights = daysCount - 1;
+      const roomPerNight =
+        memory.budgetVnd && memory.budgetVnd > 0
+          ? Math.min(900_000, Math.round((memory.budgetVnd * 0.35) / nights))
+          : 750_000;
+      activities.push({
+        period: "Tối",
+        startTime: "19:00",
+        endTime: "21:00",
+        title: `Nhận phòng ${h.name} & dạo tối nhẹ nhàng`,
+        note: `Chi phí tạm tính ${nights} đêm nghỉ cho ${companions}.`,
+        tags: ["Lưu trú", "Nghỉ ngơi"],
+        estimatedCostVnd: roomPerNight * nights,
+        placeId: h.id,
+        serviceKind: "HOTEL",
+      });
+    } else {
+      activities.push({
+        period: "Tối",
+        startTime: "19:00",
+        endTime: "20:45",
+        title: `Ăn tối đặc sản địa phương & tản bộ tại ${destName}`,
+        note: "Chọn quán ấm cúng, thưởng thức ẩm thực bản địa.",
+        tags: ["Ẩm thực", "Buổi tối"],
+        estimatedCostVnd: 180_000 * party,
+        placeId: null,
+        serviceKind: null,
+      });
+    }
+
+    // Add modest lodging estimate on Day 1 if not already included and trip >= 2 days
+    if (
+      d === 1 &&
+      daysCount > 1 &&
+      !activities.some((a) => a.serviceKind === "HOTEL")
+    ) {
+      const nights = daysCount - 1;
+      const lodgingBudget =
+        memory.budgetVnd && memory.budgetVnd > 0
+          ? Math.round((memory.budgetVnd * 0.35) / nights)
+          : 650_000;
+      const h = hotels[0];
+      activities.push({
+        period: "Tối",
+        startTime: "21:00",
+        endTime: "21:30",
+        title: h ? `Nghỉ đêm tại ${h.name}` : `Homestay / Khách sạn yên tĩnh (${nights} đêm)`,
+        note: `Ước tính lưu trú ${nights} đêm khu vực thoáng đãng.`,
+        tags: ["Lưu trú", "Yên tĩnh"],
+        estimatedCostVnd: Math.max(400_000, lodgingBudget) * nights,
+        placeId: h?.id ?? null,
+        serviceKind: h ? "HOTEL" : null,
+      });
+    }
+
+    for (const act of activities) {
+      totalEstimatedVnd += act.estimatedCostVnd;
+    }
+
+    days.push({
+      dayNumber: d,
+      label: `Ngày ${d}`,
+      activities,
+    });
+  }
+
+  const userBudget = memory.budgetVnd && memory.budgetVnd > 0 ? memory.budgetVnd : null;
+  const withinBudget = userBudget == null ? true : totalEstimatedVnd <= userBudget;
+  const diff = userBudget != null ? Math.abs(userBudget - totalEstimatedVnd) : 0;
+
+  const summaryText =
+    userBudget != null
+      ? withinBudget
+        ? `Tổng chi phí dự kiến ${formatVnd(totalEstimatedVnd)} — nằm gọn trong ngân sách ${formatVnd(userBudget)} (còn dư khoảng ${formatVnd(diff)} cho cà phê & phát sinh).`
+        : `Tổng chi phí dự kiến ${formatVnd(totalEstimatedVnd)} — nhỉnh hơn ngân sách ${formatVnd(userBudget)} khoảng ${formatVnd(diff)}; bạn có thể chọn homestay tiết kiệm hơn.`
+      : `Tổng chi phí dự kiến cho ${daysCount} ngày là ${formatVnd(totalEstimatedVnd)}.`;
+
+  return {
+    destinationName: destName,
+    destinationId: memory.destinationId,
+    daysCount,
+    companions,
+    userBudgetVnd: userBudget,
+    totalEstimatedVnd,
+    withinBudget,
+    summaryText,
+    days,
+  };
+}
+
+async function runGeminiChatAgent(
+  apiKey: string,
+  messages: { role: "user" | "assistant"; content: string }[],
+  memory: ChatMemory,
+  dbDestinations: DbDestination[],
+  dbPool: {
+    hotels: DbCandidatePlace[];
+    restaurants: DbCandidatePlace[];
+    attractions: DbCandidatePlace[];
+  },
+): Promise<ChatPlannerResponse | null> {
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const systemInstruction = [
+    "Bạn là TripMate AI — trợ lý du lịch Việt Nam thân thiện, ngắn gọn, tự nhiên như hướng dẫn viên bản địa.",
+    "Quy tắc hội thoại:",
+    "1. Luôn trích xuất & ghi nhớ: destinationName, days (1..14), companions, budgetVnd, preferences, dislikes.",
+    "2. Nếu người dùng đã cung cấp đủ điểm đến, số ngày và ngân sách (hoặc nêu rõ ngân sách linh hoạt), bỏ qua hỏi thêm và LÊN NGAY lịch trình chi tiết.",
+    "3. Nếu còn thiếu thông tin quan trọng (chưa rõ điểm đến, hoặc chưa rõ số ngày, hoặc chưa rõ ngân sách), chỉ hỏi MỘT câu ngắn gọn, thân thiện (needsClarification: true, itinerary: null).",
+    "4. Khi đã đủ thông tin (needsClarification: false), tạo itinerary theo từng ngày (Ngày 1, Ngày 2...) với các buổi Sáng / Chiều / Tối, bám sát sở thích cụ thể của khách (VD: cà phê view hoàng hôn đồi thông, lẩu gà lá é, tránh chỗ đông đúc).",
+    "5. Nếu có danh sách địa điểm thực từ CSDL phù hợp với yêu cầu, ưu tiên dùng đúng id và tên của địa điểm đó (placeId); với món ăn hoặc trải nghiệm đặc thù chưa có trong CSDL, đặt placeId = null.",
+    "6. Trả về JSON thuần đúng cấu trúc ChatPlannerResponse: { reply: string, needsClarification: boolean, memory: { destinationName, destinationId, days, companions, budgetVnd, preferences, dislikes }, itinerary: null | { destinationName, destinationId, daysCount, companions, userBudgetVnd, totalEstimatedVnd, withinBudget, summaryText, days: [{ dayNumber, label, activities: [{ period: 'Sáng'|'Chiều'|'Tối', startTime: 'HH:mm', endTime: 'HH:mm', title, note, tags: string[], estimatedCostVnd: number, placeId: number|null, serviceKind: 'HOTEL'|'RESTAURANT'|'ATTRACTION'|null }] }] } }.",
+  ].join(" ");
+
+  const contextPayload = {
+    extractedMemorySoFar: memory,
+    availableDestinationsInDb: dbDestinations,
+    dbPlacesForCurrentDestination: [
+      ...dbPool.attractions.slice(0, 18),
+      ...dbPool.restaurants.slice(0, 12),
+      ...dbPool.hotels.slice(0, 6),
+    ].map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      name: p.name,
+      category:
+        p.attraction_details?.attraction_categories.name ??
+        p.restaurant_details?.cuisine_text ??
+        null,
+    })),
+    conversation: messages.slice(-10),
+  };
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(14000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [{ role: "user", parts: [{ text: JSON.stringify(contextPayload) }] }],
+        generationConfig: {
+          temperature: 0.45,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const raw = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!raw) return null;
+
+    const parsed = JSON.parse(raw) as Partial<ChatPlannerResponse>;
+    if (typeof parsed.reply !== "string" || !parsed.reply.trim()) return null;
+
+    const validPlaceIds = new Map<number, DbCandidatePlace["kind"]>();
+    for (const p of [...dbPool.hotels, ...dbPool.restaurants, ...dbPool.attractions]) {
+      validPlaceIds.set(p.id, p.kind);
+    }
+
+    let cleanItinerary: ChatItinerary | null = null;
+    if (parsed.itinerary && Array.isArray(parsed.itinerary.days) && parsed.itinerary.days.length) {
+      let computedTotal = 0;
+      const cleanDays: ChatItineraryDay[] = parsed.itinerary.days.map((d, idx) => {
+        const activities: ChatTimelineActivity[] = Array.isArray(d.activities)
+          ? d.activities.slice(0, 6).map((a) => {
+              const cost = Math.max(0, Math.round(Number(a.estimatedCostVnd) || 0));
+              computedTotal += cost;
+              const pid = typeof a.placeId === "number" && validPlaceIds.has(a.placeId) ? a.placeId : null;
+              return {
+                period:
+                  a.period === "Sáng" || a.period === "Chiều" || a.period === "Tối"
+                    ? a.period
+                    : "Sáng",
+                startTime: typeof a.startTime === "string" && /^\d{2}:\d{2}$/.test(a.startTime) ? a.startTime : "09:00",
+                endTime: typeof a.endTime === "string" && /^\d{2}:\d{2}$/.test(a.endTime) ? a.endTime : "11:00",
+                title: String(a.title || "Hoạt động tham quan").slice(0, 140),
+                note: String(a.note || "").slice(0, 220),
+                tags: Array.isArray(a.tags) ? a.tags.slice(0, 2).map(String) : [],
+                estimatedCostVnd: cost,
+                placeId: pid,
+                serviceKind: pid ? validPlaceIds.get(pid) ?? null : null,
+              };
+            })
+          : [];
+        return {
+          dayNumber: idx + 1,
+          label: `Ngày ${idx + 1}`,
+          activities,
+        };
+      });
+
+      const budgetVal =
+        typeof parsed.itinerary.userBudgetVnd === "number" && parsed.itinerary.userBudgetVnd > 0
+          ? parsed.itinerary.userBudgetVnd
+          : memory.budgetVnd && memory.budgetVnd > 0
+            ? memory.budgetVnd
+            : null;
+      const within = budgetVal == null ? true : computedTotal <= budgetVal;
+
+      cleanItinerary = {
+        destinationName: parsed.itinerary.destinationName || memory.destinationName || "Việt Nam",
+        destinationId: memory.destinationId,
+        daysCount: cleanDays.length,
+        companions: parsed.itinerary.companions || memory.companions || "2 người",
+        userBudgetVnd: budgetVal,
+        totalEstimatedVnd: computedTotal,
+        withinBudget: within,
+        summaryText:
+          parsed.itinerary.summaryText ||
+          (budgetVal
+            ? `Tổng dự kiến ${formatVnd(computedTotal)} / Ngân sách ${formatVnd(budgetVal)}.`
+            : `Tổng dự kiến ${formatVnd(computedTotal)}.`),
+        days: cleanDays,
+      };
+    }
+
+    return {
+      source: "GEMINI",
+      reply: parsed.reply.trim(),
+      memory: {
+        destinationName: parsed.memory?.destinationName ?? memory.destinationName,
+        destinationId: memory.destinationId,
+        days: parsed.memory?.days ?? memory.days,
+        companions: parsed.memory?.companions ?? memory.companions,
+        budgetVnd:
+          parsed.memory?.budgetVnd !== undefined
+            ? parsed.memory.budgetVnd
+            : memory.budgetVnd,
+        preferences: Array.isArray(parsed.memory?.preferences)
+          ? parsed.memory.preferences.slice(0, 10)
+          : memory.preferences,
+        dislikes: Array.isArray(parsed.memory?.dislikes)
+          ? parsed.memory.dislikes.slice(0, 10)
+          : memory.dislikes,
+      },
+      needsClarification: Boolean(parsed.needsClarification) && !cleanItinerary,
+      itinerary: cleanItinerary,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function runConversationalPlanner(input: {
+  messages: { role: "user" | "assistant"; content: string }[];
+  memory?: Partial<ChatMemory>;
+}): Promise<ChatPlannerResponse> {
+  const dbDestinations = await prisma.destinations.findMany({
+    where: { places: { some: {} } },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+    take: 100,
+  });
+
+  const initialMemory: ChatMemory = {
+    destinationName: input.memory?.destinationName ?? null,
+    destinationId: input.memory?.destinationId ?? null,
+    days: input.memory?.days ?? null,
+    companions: input.memory?.companions ?? null,
+    budgetVnd: input.memory?.budgetVnd ?? null,
+    preferences: input.memory?.preferences ?? [],
+    dislikes: input.memory?.dislikes ?? [],
+  };
+
+  const lastUserMessage =
+    [...input.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+
+  const memory = extractMemory(lastUserMessage, initialMemory, dbDestinations);
+  const dbPool = await fetchDbPlaces(memory.destinationId);
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    const geminiReply = await runGeminiChatAgent(
+      geminiKey,
+      input.messages,
+      memory,
+      dbDestinations,
+      dbPool,
+    );
+    if (geminiReply) return geminiReply;
+  }
+
+  // Step 4: One short, friendly clarifying question if critical info is missing
+  if (!memory.destinationName) {
+    return {
+      source: "TRIPMATE_AI",
+      reply:
+        "Nghe hào hứng quá! Bạn đang muốn đi **địa điểm nào** (VD: Đà Lạt, Đà Nẵng, Huế, Hạ Long...)?",
+      memory,
+      needsClarification: true,
+      itinerary: null,
+    };
+  }
+
+  if (!memory.days) {
+    return {
+      source: "TRIPMATE_AI",
+      reply: `Mình đã ghi nhớ điểm đến **${memory.destinationName}** rồi! Bạn dự định đi **mấy ngày** để mình chia lịch trình cho vừa vặn nhé?`,
+      memory,
+      needsClarification: true,
+      itinerary: null,
+    };
+  }
+
+  if (memory.budgetVnd === null) {
+    return {
+      source: "TRIPMATE_AI",
+      reply: `Tuyệt, **${memory.destinationName} ${memory.days} ngày**${memory.companions ? ` (${memory.companions})` : ""}! Bạn dự trù **ngân sách khoảng bao nhiêu** để mình cân đối điểm ăn chơi hợp lý nhất?`,
+      memory,
+      needsClarification: true,
+      itinerary: null,
+    };
+  }
+
+  // Step 3 & Itinerary Generation: All critical info present -> generate immediately!
+  const itinerary = buildFallbackItinerary(memory, dbPool);
+  const prefNote = memory.preferences.length
+    ? ` với các điểm nhấn **${memory.preferences.join(", ")}**`
+    : "";
+  const avoidNote = memory.dislikes.length
+    ? ` (${memory.dislikes.join(", ").toLowerCase()})`
+    : "";
+
+  const reply = `Mình đã thiết kế xong lịch trình **${itinerary.destinationName} ${itinerary.daysCount} ngày** (${itinerary.companions})${prefNote}${avoidNote}. Bạn xem thử bên dưới nhé!`;
+
+  return {
+    source: "TRIPMATE_AI",
+    reply,
+    memory,
+    needsClarification: false,
+    itinerary,
+  };
+}

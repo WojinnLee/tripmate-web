@@ -56,7 +56,13 @@ export const dayPatchSchema = z.strictObject({ note: note.nullable() });
 export const itemSchema = z.strictObject({ placeId: id.nullable().optional(), title: text, note: note.nullable().optional(), startTime: time.nullable().optional(), endTime: time.nullable().optional(), estimatedCost: money.default("0"), actualCost: money.nullable().optional(), sortOrder: total.optional() });
 export const itemPatchSchema = itemSchema.partial().extend({ estimatedCost: money.optional() }).refine(v => Object.keys(v).length > 0);
 export const reorderSchema = z.strictObject({ dayId: id, itemIds: z.array(id).max(500) });
-export const memberSchema = z.strictObject({ userId: id, role: z.enum(["EDITOR", "VIEWER"]) });
+export const memberSchema = z.strictObject({
+  userId: id.optional(),
+  email: email.optional(),
+  role: z.enum(["EDITOR", "VIEWER"]),
+}).refine(v => (v.userId !== undefined) !== (v.email !== undefined), {
+  message: "Cần cung cấp userId hoặc email thành viên",
+});
 export const paymentSchema = z.strictObject({ method: z.enum(["PAY_AT_SERVICE", "INTERNAL"]) });
 export const paymentStatusSchema = z.strictObject({ status: z.enum(["PAID", "FAILED", "REFUNDED"]), reference: z.string().trim().min(3).max(100).optional(), note: z.string().trim().min(1).max(500) });
 export const bookingStatusSchema = z.strictObject({ status: z.enum(["CONFIRMED", "CANCELLED", "COMPLETED"]), note: z.string().trim().min(1).max(500) });

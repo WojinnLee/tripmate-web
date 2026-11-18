@@ -3,6 +3,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError, conflict, requireFound } from "@/lib/api/errors";
 import { datesBetween, dbDate, dateString, futureDate, type BookingInput, hotelQuery, restaurantQuery, ticketQuery } from "@/lib/validations/business";
+import { applyMemberDiscountDecimalString, MEMBER_DISCOUNT_PERCENT } from "@/lib/member-discount";
 import { z } from "zod";
 import { transaction, type Tx } from "./transaction";
 
@@ -36,7 +37,7 @@ export async function lockRestaurant(tx: Tx, id: number) {
   await tx.$queryRaw`SELECT place_id FROM restaurant_details WHERE place_id = ${id} FOR UPDATE`;
   return requireFound(await tx.restaurant_details.findUnique({ where: { place_id: id } }));
 }
-export async function hotelQuote(tx: Tx, roomId: number, checkIn: string, checkOut: string, quantity: number, adults?: number, children?: number) {
+export async function hotelQuote(tx: Tx, roomId: number, checkIn: string, checkOut: string, quantity: number, adults?: number, children?: number, isMember = false) {
   futureDate(checkIn);
   const dates = datesBetween(checkIn, checkOut);
   const room = requireFound(await tx.room_types.findUnique({ where: { id: roomId } }));
@@ -50,13 +51,16 @@ export async function hotelQuote(tx: Tx, roomId: number, checkIn: string, checkO
   const guestsProvided = adults !== undefined;
   const capacityKnown = !guestsProvided || (room.max_adults !== null && (!(children ?? 0) || room.max_children !== null));
   const capacityFits = !guestsProvided || (capacityKnown && adults <= room.max_adults! * quantity && (children ?? 0) <= (room.max_children ?? 0) * quantity);
-  const unit = validRates ? rates.reduce((sum, rate) => sum.plus(rate.price), new Prisma.Decimal(0)) : null;
+  const baseUnit = validRates ? rates.reduce((sum, rate) => sum.plus(rate.price), new Prisma.Decimal(0)) : null;
+  const baseTotal = baseUnit?.mul(quantity) ?? null;
+  const unit = baseUnit ? new Prisma.Decimal(applyMemberDiscountDecimalString(baseUnit.toFixed(2), isMember)) : null;
+  const totalAmount = baseTotal ? new Prisma.Decimal(applyMemberDiscountDecimalString(baseTotal.toFixed(2), isMember)) : null;
   const token = validRates ? quoteToken({ serviceType: "HOTEL", roomId, checkIn, checkOut, quantity, rates: rates.map(r => [dateString(r.rate_date), r.price.toFixed(2), r.currency]) }) : null;
   return { room, dates, inventory, rates, available: validRates && enough && capacityFits,
     reason: !validRates ? "MISSING_RATE" : !hasInventory ? "MISSING_INVENTORY" : !enough ? "INSUFFICIENT_INVENTORY" : !capacityKnown ? "MISSING_CAPACITY" : !capacityFits ? "CAPACITY_EXCEEDED" : null,
     availableRooms: hasInventory ? Math.min(...inventory.map(r => r.total_rooms - r.reserved_rooms)) : null,
     quoteToken: token,
-    unitPrice: unit, totalAmount: unit?.mul(quantity) ?? null, currency: "VND" };
+    unitPrice: unit, totalAmount, originalTotalAmount: baseTotal, discountPercent: isMember ? MEMBER_DISCOUNT_PERCENT : 0, currency: "VND" };
 }
 export async function restaurantQuote(tx: Tx, restaurantId: number, tableId: number, day: string, start: number, end: number, guests: number) {
   futureDate(day, start);
@@ -72,15 +76,18 @@ export async function restaurantQuote(tx: Tx, restaurantId: number, tableId: num
     quoteToken: quoteToken({ serviceType: "RESTAURANT", restaurantId, tableId, day, start, end, guests, policy: "NO_PREPAYMENT", price: "0.00", currency: "VND" }),
     schedule, date, start, end, guests };
 }
-export async function ticketQuote(tx: Tx, ticketId: number, day: string, quantity: number) {
+export async function ticketQuote(tx: Tx, ticketId: number, day: string, quantity: number, isMember = false) {
   futureDate(day);
   const ticket = requireFound(await tx.ticket_types.findUnique({ where: { id: ticketId } }));
   const inventory = await tx.ticket_inventory.findUnique({ where: { ticket_type_id_inventory_date: { ticket_type_id: ticketId, inventory_date: dbDate(day) } } });
   const available = ticket.status === "ACTIVE" && ticket.currency === "VND" && !!inventory && inventory.total_quantity - inventory.reserved_quantity >= quantity;
+  const baseTotal = ticket.price.mul(quantity);
+  const unitPrice = new Prisma.Decimal(applyMemberDiscountDecimalString(ticket.price.toFixed(2), isMember));
+  const totalAmount = new Prisma.Decimal(applyMemberDiscountDecimalString(baseTotal.toFixed(2), isMember));
   return { ticket, inventory, available,
     reason: ticket.status !== "ACTIVE" ? "INACTIVE" : ticket.currency !== "VND" ? "UNSUPPORTED_CURRENCY" : !inventory ? "MISSING_INVENTORY" : !available ? "INSUFFICIENT_INVENTORY" : null,
     quoteToken: quoteToken({ serviceType: "ATTRACTION", ticketId, day, quantity, price: ticket.price.toFixed(2), currency: ticket.currency }),
-    totalAmount: ticket.price.mul(quantity), currency: ticket.currency };
+    unitPrice, totalAmount, originalTotalAmount: baseTotal, discountPercent: isMember ? MEMBER_DISCOUNT_PERCENT : 0, currency: ticket.currency };
 }
 
 export async function holdItem(tx: Tx, input: Item): Promise<{ data: Prisma.booking_itemsUncheckedCreateWithoutBookingInput; reservation?: { table_id: number; reservation_date: Date; start_minute: number; end_minute: number; guest_count: number } }> {
@@ -89,7 +96,7 @@ export async function holdItem(tx: Tx, input: Item): Promise<{ data: Prisma.book
   if (input.serviceType === "HOTEL") {
     const room = await lockRoom(tx, input.roomTypeId);
     if (room.hotel_id !== place.id) conflict("Loại phòng không thuộc khách sạn");
-    const quote = await hotelQuote(tx, room.id, input.checkIn, input.checkOut, input.quantity, input.adults, input.children);
+    const quote = await hotelQuote(tx, room.id, input.checkIn, input.checkOut, input.quantity, input.adults, input.children, true);
     checkQuote(input.expectedQuote, quote.quoteToken);
     if (!quote.available || !quote.unitPrice || !quote.totalAmount) conflict(unavailableMessage(quote.reason));
     for (const day of quote.dates) {
@@ -99,17 +106,17 @@ export async function holdItem(tx: Tx, input: Item): Promise<{ data: Prisma.book
     return { data: { place_id: place.id, room_type_id: room.id, service_type: "HOTEL", service_name: place.name, option_name: room.name, start_date: dbDate(input.checkIn), end_date: dbDate(input.checkOut), quantity: input.quantity, unit_price: quote.unitPrice, subtotal: quote.totalAmount,
       pricing_snapshot: input.adults === undefined
         ? quote.rates.map(r => ({ date: dateString(r.rate_date), price: r.price.toFixed(2), currency: r.currency }))
-        : { nights: quote.rates.map(r => ({ date: dateString(r.rate_date), price: r.price.toFixed(2), currency: r.currency })), adults: input.adults, children: input.children!, rooms: input.quantity, maxAdults: room.max_adults, maxChildren: room.max_children } } };
+        : { nights: quote.rates.map(r => ({ date: dateString(r.rate_date), price: r.price.toFixed(2), currency: r.currency })), adults: input.adults, children: input.children!, rooms: input.quantity, maxAdults: room.max_adults, maxChildren: room.max_children, memberDiscountPercent: MEMBER_DISCOUNT_PERCENT } } };
   }
   if (input.serviceType === "ATTRACTION") {
     const ticket = await lockTicket(tx, input.ticketTypeId);
     if (ticket.attraction_id !== place.id) conflict("Loại vé không thuộc điểm tham quan");
-    const quote = await ticketQuote(tx, ticket.id, input.date, input.quantity);
+    const quote = await ticketQuote(tx, ticket.id, input.date, input.quantity, true);
     checkQuote(input.expectedQuote, quote.quoteToken);
     if (!quote.available) conflict(unavailableMessage(quote.reason));
     const changed = await tx.$executeRaw`UPDATE ticket_inventory SET reserved_quantity = reserved_quantity + ${input.quantity}, updated_at = UTC_TIMESTAMP(3) WHERE ticket_type_id = ${ticket.id} AND inventory_date = ${dbDate(input.date)} AND total_quantity - reserved_quantity >= ${input.quantity}`;
     if (changed !== 1) conflict("Không đủ vé");
-    return { data: { place_id: place.id, ticket_type_id: ticket.id, service_type: "ATTRACTION", service_name: place.name, option_name: ticket.name, start_date: dbDate(input.date), end_date: dbDate(input.date), quantity: input.quantity, unit_price: ticket.price, subtotal: quote.totalAmount, pricing_snapshot: { price: ticket.price.toFixed(2), currency: ticket.currency } } };
+    return { data: { place_id: place.id, ticket_type_id: ticket.id, service_type: "ATTRACTION", service_name: place.name, option_name: ticket.name, start_date: dbDate(input.date), end_date: dbDate(input.date), quantity: input.quantity, unit_price: quote.unitPrice, subtotal: quote.totalAmount, pricing_snapshot: { price: ticket.price.toFixed(2), currency: ticket.currency, memberDiscountPercent: MEMBER_DISCOUNT_PERCENT } } };
   }
   await lockRestaurant(tx, place.id);
   await tx.$queryRaw`SELECT id FROM restaurant_tables WHERE id = ${input.tableId} FOR UPDATE`;
@@ -120,7 +127,7 @@ export async function holdItem(tx: Tx, input: Item): Promise<{ data: Prisma.book
     reservation: { table_id: quote.table.id, reservation_date: quote.date, start_minute: quote.start, end_minute: quote.end, guest_count: quote.guests } };
 }
 
-export function hotelAvailability(hotelId: number, query: z.infer<typeof hotelQuery>) {
+export function hotelAvailability(hotelId: number, query: z.infer<typeof hotelQuery>, isMember = false) {
   return transaction(async tx => {
     requireFound(await tx.hotel_details.findUnique({ where: { place_id: hotelId } }));
     datesBetween(query.checkIn, query.checkOut);
@@ -128,8 +135,8 @@ export function hotelAvailability(hotelId: number, query: z.infer<typeof hotelQu
     const rooms = await tx.room_types.findMany({ where: { hotel_id: hotelId }, orderBy: { id: "asc" } });
     const result = [];
     for (const room of rooms) {
-      const q = await hotelQuote(tx, room.id, query.checkIn, query.checkOut, query.quantity, query.adults, query.children);
-      result.push({ roomTypeId: room.id, name: room.name, maxAdults: room.max_adults, maxChildren: room.max_children, availableRooms: q.availableRooms, quoteToken: q.quoteToken, available: q.available, reason: q.reason, unitPrice: q.unitPrice, totalAmount: q.totalAmount, currency: q.currency, nights: q.rates.map(r => ({ date: dateString(r.rate_date), price: r.price })), inventory: q.inventory.map(i => ({ date: dateString(i.inventory_date), total: i.total_rooms, reserved: i.reserved_rooms, available: i.total_rooms - i.reserved_rooms })) });
+      const q = await hotelQuote(tx, room.id, query.checkIn, query.checkOut, query.quantity, query.adults, query.children, isMember);
+      result.push({ roomTypeId: room.id, name: room.name, maxAdults: room.max_adults, maxChildren: room.max_children, availableRooms: q.availableRooms, quoteToken: q.quoteToken, available: q.available, reason: q.reason, unitPrice: q.unitPrice, totalAmount: q.totalAmount, originalTotalAmount: q.originalTotalAmount, discountPercent: q.discountPercent, currency: q.currency, nights: q.rates.map(r => ({ date: dateString(r.rate_date), price: r.price })), inventory: q.inventory.map(i => ({ date: dateString(i.inventory_date), total: i.total_rooms, reserved: i.reserved_rooms, available: i.total_rooms - i.reserved_rooms })) });
     }
     return result;
   });
@@ -161,15 +168,15 @@ export async function attractionTickets(placeId: number) {
   requireFound(await prisma.attraction_details.findUnique({ where: { place_id: placeId } }));
   return prisma.ticket_types.findMany({ where: { attraction_id: placeId, status: "ACTIVE" }, orderBy: { id: "asc" } });
 }
-export function attractionAvailability(placeId: number, q: z.infer<typeof ticketQuery>) {
+export function attractionAvailability(placeId: number, q: z.infer<typeof ticketQuery>, isMember = false) {
   return transaction(async tx => {
     requireFound(await tx.attraction_details.findUnique({ where: { place_id: placeId } }));
     futureDate(q.date);
     const tickets = await tx.ticket_types.findMany({ where: { attraction_id: placeId, id: q.ticketTypeId, status: "ACTIVE" }, orderBy: { id: "asc" } });
     const result = [];
     for (const ticket of tickets) {
-      const quote = await ticketQuote(tx, ticket.id, q.date, q.quantity);
-      result.push({ ticketType: ticket, available: quote.available, reason: quote.reason, quoteToken: quote.quoteToken, availableQuantity: quote.inventory ? quote.inventory.total_quantity - quote.inventory.reserved_quantity : 0, totalAmount: quote.totalAmount, currency: quote.currency });
+      const quote = await ticketQuote(tx, ticket.id, q.date, q.quantity, isMember);
+      result.push({ ticketType: ticket, available: quote.available, reason: quote.reason, quoteToken: quote.quoteToken, availableQuantity: quote.inventory ? quote.inventory.total_quantity - quote.inventory.reserved_quantity : 0, unitPrice: quote.unitPrice, totalAmount: quote.totalAmount, originalTotalAmount: quote.originalTotalAmount, discountPercent: quote.discountPercent, currency: quote.currency });
     }
     return result;
   });

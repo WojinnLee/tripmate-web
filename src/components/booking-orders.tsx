@@ -17,6 +17,8 @@ import {
 import { AuthEntry } from "./auth-entry";
 import { useSession } from "./session-provider";
 import { Icon } from "./ui/icon";
+import { BookingPaymentPanel } from "./payment-flow";
+import { paymentOptionLabel } from "@/lib/payment-display";
 
 type Loaded = {
   key: string;
@@ -53,7 +55,7 @@ function ItemDetail({ item, currency }: { item: BookingItem; currency: string })
   return (
     <article className="booking-item">
       <h3>{item.service_name}</h3>
-      <p>{item.option_name ?? "Lựa chọn đã đặt"}</p>
+      <p>{paymentOptionLabel(item.option_name)}</p>
       <p>{bookingItemWhen(item)} · {bookingItemQuantity(item)}</p>
       {item.service_type === "HOTEL" && (
         <>
@@ -199,7 +201,7 @@ export function BookingOrders({ bookingId }: { bookingId?: number }) {
               <section className="booking-card">
                 <h2>Giá trị đơn</h2>
                 <p className="booking-total"><span>Tổng tiền</span><strong>{bookingMoney(booking.total_amount, booking.currency)}</strong></p>
-                <h3>Thanh toán</h3><PaymentSummary booking={booking} />
+                <h3>Thanh toán</h3><BookingPaymentPanel key={`${booking.id}:${booking.status}`} bookingId={booking.id} />
               </section>
               <section className="booking-card booking-policy">
                 <h2>Điều kiện hủy</h2>
@@ -238,7 +240,7 @@ export function BookingOrders({ bookingId }: { bookingId?: number }) {
       <dialog ref={cancelDialog} className="tm-dialog booking-cancel-dialog" aria-labelledby="cancel-booking-title" onCancel={(event) => { if (busy) event.preventDefault(); }} onClose={() => requestAnimationFrame(() => (cancelTrigger.current ?? pageHeading.current)?.focus({ preventScroll: true }))}>
         <h2 id="cancel-booking-title">Hủy đơn đặt dịch vụ?</h2>
         <p>Toàn bộ dịch vụ trong đơn {booking?.booking_code} sẽ bị hủy và chỗ đã giữ sẽ được giải phóng.</p>
-        {booking?.payments.some((payment) => payment.status === "PAID") && <p>Đơn có giao dịch đã thu. Hủy đơn không đồng nghĩa tiền đã được hoàn; việc hoàn tiền sẽ được xử lý riêng.</p>}
+        {booking?.payments.some((payment) => payment.status === "PAID") && <p>Số tiền dự kiến hoàn: {bookingMoney(booking.cancellation.refundEligibleAmount ?? "0", booking.currency)}. Đơn đã hủy và tiến trình hoàn tiền được cập nhật riêng trong chi tiết đơn.</p>}
         <div className="booking-actions"><button autoFocus className="button secondary" disabled={busy} onClick={() => cancelDialog.current?.close()}>Giữ lại đơn</button><button className="button primary" disabled={busy} onClick={cancelBooking}>{busy ? "Đang hủy…" : "Xác nhận hủy đơn"}</button></div>
       </dialog>
     </main>

@@ -30,3 +30,26 @@ export const schedulePut = endpoint("admin", async (r, _p, a) => admin.saveSched
 export const ticketPost = endpoint("admin", async (r, _p, a) => admin.saveTicketType(a, await body(r, v.ticketTypeSchema)), 201);
 export const ticketPatch = endpoint("admin", async (r, p, a) => admin.saveTicketType(a, await body(r, v.ticketTypeSchema), pathId(p)));
 export const ticketInventoryPut = endpoint("admin", async (r, _p, a) => admin.saveTicketInventory(a, await body(r, v.ticketInventorySchema)));
+
+export const placesMetaGet = endpoint("admin", async (_r, _p, a) => admin.placesMeta(a));
+export const placesGet = endpoint("admin", async (r, _p, a) => {
+  const p = pageInput(r, ["kind", "search"]);
+  const params = new URL(r.url).searchParams;
+  const rawKind = params.get("kind");
+  const kind = rawKind ? v.placeKindSchema.parse(rawKind) : undefined;
+  const search = params.get("search")?.trim() || undefined;
+  return pageResponse(await admin.listPlacesAdmin(a, { kind, search, skip: p.skip, take: p.limit }), { page: p.page, limit: p.limit });
+});
+export const placePost = endpoint("admin", async (r, _p, a) => admin.createPlace(a, await body(r, v.placeCreateSchema)), 201);
+export const placePatch = endpoint("admin", async (r, p, a) => admin.updatePlace(a, pathId(p), await body(r, v.placeUpdateSchema)));
+export const placeDelete = endpoint("admin", async (_r, p, a) => admin.deletePlace(a, pathId(p)));
+
+export const roomTypesGet = endpoint("admin", async (r, _p, a) => {
+  const p = pageInput(r, ["parentId"]);
+  const raw = new URL(r.url).searchParams.get("parentId");
+  const parent = raw === null ? undefined : positiveInteger(raw, "parentId");
+  return pageResponse(await admin.listRoomTypes(a, parent, p.skip, p.limit), { page: p.page, limit: p.limit });
+});
+export const roomTypePost = endpoint("admin", async (r, _p, a) => admin.saveRoomType(a, await body(r, v.roomTypeSchema)), 201);
+export const roomTypePatch = endpoint("admin", async (r, p, a) => admin.saveRoomType(a, await body(r, v.roomTypeSchema), pathId(p)));
+export const roomTypeDelete = endpoint("admin", async (_r, p, a) => admin.deleteRoomType(a, pathId(p)));

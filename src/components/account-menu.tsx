@@ -34,9 +34,24 @@ type TripDetail = {
     items: { id: number; title: string; note: string | null }[];
   }[];
 };
+type FavoriteRow = {
+  placeId: number;
+  name: string;
+  kind: "HOTEL" | "RESTAURANT" | "ATTRACTION";
+  address: string | null;
+  destinationName: string | null;
+  favoritedAt: string;
+  href: string;
+};
+const placeKindLabels: Record<string, string> = {
+  HOTEL: "Khách sạn",
+  RESTAURANT: "Nhà hàng",
+  ATTRACTION: "Điểm tham quan",
+};
 function AccountPanel({ mode, onNavigate }: { mode: string; onNavigate: () => void }) {
   const { user, setUser } = useSession();
   const [rows, setRows] = useState<Row[]>([]),
+    [favorites, setFavorites] = useState<FavoriteRow[]>([]),
     [profile, setProfile] = useState<SessionUser | null>(null),
     [detail, setDetail] = useState<TripDetail | null>(null);
   const [dashboard, setDashboard] = useState<{
@@ -56,16 +71,20 @@ function AccountPanel({ mode, onNavigate }: { mode: string; onNavigate: () => vo
         ? "/api/users/me"
         : mode === "admin"
           ? "/api/admin/dashboard"
-          : `/api/${mode}?limit=10&page=${page}`;
+          : mode === "favorites"
+            ? "/api/favorites"
+            : `/api/${mode}?limit=10&page=${page}`;
     const options = { signal: controller.signal };
     const load =
       mode === "account"
         ? api<SessionUser>(path, options).then(setProfile)
         : mode === "admin"
           ? api<{ users: number; bookings: number }>(path, options).then(
-              setDashboard,
-            )
-          : api<Row[]>(path, options).then(setRows);
+            setDashboard,
+          )
+          : mode === "favorites"
+            ? api<FavoriteRow[]>(path, options).then(setFavorites)
+            : api<Row[]>(path, options).then(setRows);
     load
       .catch((e) => {
         if (!controller.signal.aborted) {
@@ -97,6 +116,7 @@ function AccountPanel({ mode, onNavigate }: { mode: string; onNavigate: () => vo
             account: "Thông tin cá nhân",
             bookings: "Đơn đặt dịch vụ của tôi",
             trips: "Chuyến đi của tôi",
+            favorites: "Địa điểm yêu thích",
             admin: "Quản trị hệ thống",
           }[mode]
         }
@@ -166,15 +186,77 @@ function AccountPanel({ mode, onNavigate }: { mode: string; onNavigate: () => vo
             </form>
           )}
           {dashboard && (
-            <p>
-              {dashboard.users} tài khoản · {dashboard.bookings} đơn đặt dịch
-              vụ. Đây là tổng quan hệ thống; các công cụ chỉnh sửa quản trị sẽ
-              được bổ sung sau.
-            </p>
+            <div>
+              <p>
+                {dashboard.users} tài khoản · {dashboard.bookings} đơn đặt dịch vụ.
+              </p>
+              <p>
+                <Link className="button primary" href="/admin" onClick={onNavigate}>
+                  Mở trang quản trị vận hành
+                </Link>
+              </p>
+            </div>
+          )}
+          {mode === "favorites" && (
+            <>
+              {!favorites.length ? (
+                <p>
+                  Bạn chưa lưu địa điểm yêu thích nào. Mở chi tiết khách sạn, nhà hàng hoặc điểm tham quan và nhấn &ldquo;Lưu yêu thích&rdquo; để lưu lại.
+                </p>
+              ) : (
+                favorites.map((fav) => (
+                  <article className="account-record" key={fav.placeId}>
+                    <h3>{fav.name}</h3>
+                    <p>
+                      {placeKindLabels[fav.kind] ?? fav.kind}
+                      {fav.destinationName ? ` · ${fav.destinationName}` : ""}
+                    </p>
+                    {fav.address && <p>{fav.address}</p>}
+                    <div className="panel-actions">
+                      <Link
+                        className="button secondary"
+                        href={fav.href}
+                        onClick={onNavigate}
+                      >
+                        Xem chi tiết dịch vụ
+                      </Link>
+                      <button
+                        type="button"
+                        className="button secondary trip-danger-btn"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await api("/api/favorites", {
+                              method: "POST",
+                              body: JSON.stringify({
+                                placeId: fav.placeId,
+                                favorite: false,
+                              }),
+                            });
+                            setFavorites((prev) =>
+                              prev.filter((item) => item.placeId !== fav.placeId),
+                            );
+                            setNotice(`Đã bỏ "${fav.name}" khỏi danh sách yêu thích.`);
+                          } catch (e) {
+                            setError(messageOf(e));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Bỏ lưu
+                      </button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </>
           )}
           {(mode === "bookings" || mode === "trips") && (
             <>
               {mode === "bookings" && <p><Link className="text-link" href="/bookings" onClick={onNavigate}>Mở trang quản lý đơn</Link></p>}
+              {mode === "trips" && <p><Link className="text-link" href="/trips" onClick={onNavigate}>Mở trang quản lý chuyến đi</Link></p>}
               {!rows.length && (
                 <p>
                   Bạn chưa có{" "}
@@ -202,34 +284,39 @@ function AccountPanel({ mode, onNavigate }: { mode: string; onNavigate: () => vo
                       Thanh toán:{" "}
                       {row.payments.length
                         ? row.payments
-                            .map((p) =>
-                              p.status === "PENDING"
-                                ? "Chờ thanh toán"
-                                : (statuses[p.status] ?? p.status),
-                            )
-                            .join(" · ")
+                          .map((p) =>
+                            p.status === "PENDING"
+                              ? "Chờ thanh toán"
+                              : (statuses[p.status] ?? p.status),
+                          )
+                          .join(" · ")
                         : "Chưa có thanh toán"}
                     </p>
                   )}
                   {mode === "trips" && (
-                    <button
-                      className="button secondary"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          setDetail(
-                            await api<TripDetail>(`/api/trips/${row.id}`),
-                          );
-                        } catch (e) {
-                          setError(messageOf(e));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      Xem lịch trình
-                    </button>
+                    <div className="panel-actions">
+                      <Link className="button secondary" href={`/trips/${row.id}`} onClick={onNavigate}>
+                        Quản lý chuyến đi
+                      </Link>
+                      <button
+                        className="button secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            setDetail(
+                              await api<TripDetail>(`/api/trips/${row.id}`),
+                            );
+                          } catch (e) {
+                            setError(messageOf(e));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Xem nhanh lịch trình
+                      </button>
+                    </div>
                   )}
                   {mode === "bookings" && <Link className="button secondary" href={`/bookings/${row.id}`} onClick={onNavigate}>Xem chi tiết đơn</Link>}
                 </article>
@@ -316,6 +403,16 @@ export function AccountMenu() {
     setError("");
     dialog.current?.showModal();
   }
+  useEffect(() => {
+    const handleOpenAuth = () => {
+      setExpanded(false);
+      setMode(user ? "account" : "login");
+      setError("");
+      dialog.current?.showModal();
+    };
+    window.addEventListener("tripmate:open-auth", handleOpenAuth);
+    return () => window.removeEventListener("tripmate:open-auth", handleOpenAuth);
+  }, [user]);
   return (
     <>
       <div
@@ -384,6 +481,9 @@ export function AccountMenu() {
                     Quản trị hệ thống
                   </button>
                 )}
+                <button onClick={() => open("favorites")}>
+                  Địa điểm yêu thích
+                </button>
                 <button
                   disabled={busy}
                   onClick={async () => {

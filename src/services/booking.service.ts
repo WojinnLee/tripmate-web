@@ -7,6 +7,7 @@ import { dateString, datesBetween, type BookingInput } from "@/lib/validations/b
 import { holdItem, lockRestaurant, lockRoom, lockTicket } from "./inventory.service";
 import { transaction, type Tx } from "./transaction";
 import { serviceInstant, withBookingPolicy } from "@/lib/booking-policy";
+import { enqueueRefund } from "./refund-outbox";
 
 const include = { items: { include: { reservation: true } }, history: { orderBy: { id: "asc" } }, payments: true } satisfies Prisma.bookingsInclude;
 export async function lockedBooking(tx: Tx, actor: Actor, id: number) {
@@ -83,6 +84,7 @@ export function changeBookingStatus(actor: Actor, id: number, status: BookingSta
         }
       }
       const payment = booking.payments[0];
+      if (payment?.status === "PAID") await enqueueRefund(tx, payment.id);
       if (payment?.status === "PENDING") {
         await tx.payments.update({ where: { id: payment.id }, data: { status: "FAILED" } });
         await tx.payment_status_history.create({ data: { payment_id: payment.id, old_status: "PENDING", new_status: "FAILED", changed_by: actor.id, note: "Đơn đã hủy trước khi thu tiền" } });

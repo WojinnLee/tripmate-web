@@ -33,6 +33,7 @@ export function changePaymentStatus(actor: Actor, bookingId: number, input: z.in
     const booking = await lockedBooking(tx, actor, bookingId);
     const payment = booking.payments[0];
     if (!payment) conflict("Chưa có yêu cầu thanh toán");
+    if (await tx.payment_attempts.count({ where: { payment_id: payment.id } })) conflict("Giao dịch trực tuyến cần được tra cứu theo kết quả đã xác minh.");
     if (!payment.amount.eq(booking.total_amount) || payment.currency !== booking.currency) conflict("Số tiền không khớp đơn");
     if (payment.status === input.status) {
       if (input.status === "PAID" && input.reference !== payment.transaction_reference) conflict("Tham chiếu giao dịch không khớp");

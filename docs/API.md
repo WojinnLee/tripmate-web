@@ -534,7 +534,33 @@ Hủy chỉ trước ngày bắt đầu hotel/ticket hoặc giờ bàn. Retry đ
 
 POST body: `{"method":"PAY_AT_SERVICE"}`. Không nhận amount/status/reference từ khách; đơn tổng 0 không cần payment. Gửi lại cùng phương thức trả payment hiện tại; phương thức khác trả 409; FAILED được thử lại thành PENDING nếu booking còn hợp lệ.
 
-Admin nhận status PAID/FAILED/REFUNDED, note 1–500 ký tự, reference 3–100 ký tự (unique). PAID cần booking CONFIRMED và bằng tổng tiền; REFUNDED cần booking CANCELLED + payment PAID. Ví dụ `{"status":"PAID","reference":"CASH-RECEIPT-0001","note":"Đã kiểm tra phiếu thu thực tế"}`. Client USER gọi Admin endpoint trả 403. Lỗi input 400, session 401, thiếu đơn 404, trạng thái/trùng giao dịch 409. Chưa tích hợp cổng thanh toán online, ghi REFUNDED không tự chuyển tiền.
+Admin nhận status PAID/FAILED/REFUNDED, note 1–500 ký tự, reference 3–100 ký tự (unique). PAID cần booking CONFIRMED và bằng tổng tiền; REFUNDED cần booking CANCELLED + payment PAID. Ví dụ `{"status":"PAID","reference":"CASH-RECEIPT-0001","note":"Đã kiểm tra phiếu thu thực tế"}`. Client USER gọi Admin endpoint trả 403. Lỗi input 400, session 401, thiếu đơn 404, trạng thái/trùng giao dịch 409. Các endpoint này là hợp đồng ghi nhận thủ công cũ; payment đã có online attempt bị chặn đổi trạng thái trực tiếp bằng Admin. Adapter nội bộ mới được mô tả dưới đây và chưa kết nối mạng thanh toán thật.
+
+### Payment flow — 05/11/2026
+
+Mọi endpoint dưới yêu cầu session của **chính chủ booking**, kể cả khi tài khoản có role ADMIN. Mutation dùng Origin hợp lệ và X-TripMate-CSRF:1. Không có endpoint công khai nhận trạng thái PAID hoặc kịch bản kiểm thử. ID payment trong URL là UUID của **attempt**, không phải ID integer của payment tổng.
+
+| Method | URL | Input / kết quả |
+| --- | --- | --- |
+| GET | /api/bookings/:id/checkout | 200 booking + payment tổng, methods, canPay, noPrepayment, latestAttempt, attempts, refund, history và số tiền |
+| POST | /api/bookings/:id/checkout | Strict `{"method":"ONLINE"}`, Idempotency-Key; 201 attempt mới hoặc phiên hiện có |
+| GET | /api/payments/:id | 200 `{attempt,checkout}` từ server, có đối chiếu lại kết quả |
+| POST | /api/payments/:id/confirm | Body `{}`; xác nhận ý định thanh toán qua provider, trả `{attempt,checkout}` |
+| POST | /api/payments/:id/cancel | Body `{}`; yêu cầu hủy phiên, không hủy booking; trả `{attempt,checkout}` |
+| POST | /api/payments/:id/reconcile | Body `{}`; tra cứu/đối chiếu lại, trả `{attempt,checkout}` |
+| POST | /api/bookings/:id/refunds/retry | Body `{}`, Idempotency-Key; thử lại refund FAILED, trả checkout; amount do server xác định |
+
+Idempotency-Key dài 8–100 ký tự chữ/số/_/-. Checkout không nhận amount/currency/status từ khách. Server tự đọc tổng booking snapshot và dùng Decimal; một payment tổng có nhiều attempts nhưng một khoản thu thành công. Bấm lặp, refresh hoặc gửi key mới khi phiên còn đang chờ vẫn dùng phiên hiện tại. Phiên thất bại/hủy/hết hạn có thể thay bằng attempt mới; retry cùng key trả attempt cũ.
+
+Checkout trả `paidAmount`, `outstandingAmount`, `refundEligibleAmount` là chuỗi Decimal; `noPrepayment` dành riêng đơn tổng 0; `methods` chỉ chứa lựa chọn có implementation/config hợp lệ, hiện tại `{id:"ONLINE",label:"Thanh toán trực tuyến"}`. `canPay=false` và `unavailableReason` giải thích khi provider bị tắt, đơn đã đóng, đã trả hoặc chọn phương thức cũ không tương thích. Không thêm thuế/phí/tiền cọc/giảm giá chưa có trong booking.
+
+Attempt view gồm `id,bookingId,paymentId,reference,status,amount,currency,expiresAt,createdAt,updatedAt,transactionReference,paidAt,checkoutUrl,canConfirm,canCancel`. `checkoutUrl` hiện là `/payments/:UUID` trong TripMate; provider thật sau này có thể trả URL chuyển hướng phù hợp. `transactionReference/paidAt` chỉ có sau xác minh thành công. Query URL không quyết định kết quả. History trả trạng thái và thời gian; nguồn/truy vết kỹ thuật lưu trong payment_flow_history ở server.
+
+Refund view gồm `id,status,amount,currency,reference,createdAt,updatedAt,canRetry`. Hủy booking PAID trong hạn giữ nguyên CANCELLED, hoàn tồn một lần và tạo request hoàn 100% cùng transaction. Payment chỉ chuyển REFUNDED sau kết quả provider được xác minh; FAILED refund giữ payment PAID và cho thử lại. Luồng lookup/checkout tiếp tục tra cứu các thao tác đang xử lý. Muốn xử lý độc lập khi không có khách mở trang cần worker/đối soát vận hành trước khi tích hợp tiền thật.
+
+HTTP: input không hợp lệ 400, chưa đăng nhập 401, không phải chủ đơn 403, thiếu booking/attempt 404, không hợp lệ để thanh toán/hủy/hoàn hoặc xung đột 409, provider chưa cấu hình 503. Lỗi kết nối không đồng nghĩa đã thanh toán thất bại: tra cứu attempt trước khi tạo mới.
+
+Năm bảng bổ sung, bảng chuyển trạng thái, chữ ký, biến môi trường, công cụ kịch bản test riêng và hướng dẫn thay provider ở [PAYMENTS.md](PAYMENTS.md). Chưa kết nối cổng thu tiền thật. Không thu dữ liệu thẻ/OTP/ngân hàng và không phát hành hóa đơn VAT; UI cung cấp biên nhận/xác nhận thanh toán.
 
 ### Trip Planner
 

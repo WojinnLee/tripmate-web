@@ -1,5 +1,11 @@
 # TripMate — Travel Booking and Trip Planning System
 
+## Thanh toán và hoàn tiền — 05/11/2026
+
+Từ chi tiết booking chọn **Thanh toán**: kiểm tra đơn và phương thức tại `/bookings/:id/payment`, tiếp tục tới `/payments/:attemptId` để xác nhận, xem kết quả và in/xem lại biên nhận. Phiên, kết quả và lịch sử nằm trong MySQL; refresh/Back không tạo lần thu mới. Đơn không yêu cầu trả trước không đi qua bước thu tiền. Hủy hợp lệ sau thanh toán trực tuyến tạo yêu cầu hoàn toàn bộ khoản đã thu; trạng thái hủy đơn tách biệt kết quả hoàn tiền.
+
+Provider hiện tại là adapter nội bộ phục vụ phát triển, **chưa có mạng thanh toán hoặc giao dịch tiền thật**. `PAYMENT_MODE=live` không hoạt động với adapter này. Cấu hình explicit development, secret riêng, migration thêm năm bảng, trạng thái, API, công cụ kiểm thử và các điều kiện còn thiếu trước khi nhận tiền thật được ghi trong [PAYMENTS.md](docs/PAYMENTS.md). Không thu thập thông tin thẻ, ngân hàng hoặc OTP. Không chạy file 02/bulk seed. Xem [PAYMENT_QA.md](docs/PAYMENT_QA.md) cho bằng chứng kiểm tra đợt thanh toán.
+
 ## Đặt dịch vụ và quản lý đơn — 05/11/2026
 
 Từ danh mục hoặc dải khám phá, chọn **Xem chi tiết và đặt** để mở `/services/hotels/:id`, `/services/restaurants/:id` hoặc `/services/attractions/:id`. Chọn ngày/số lượng, kiểm tra còn chỗ, chọn phòng/bàn/vé, nhập liên hệ, xem lại giá và điều kiện hủy, đăng nhập rồi xác nhận. Thành công chuyển đến `/bookings/:id`; `/bookings` và menu tài khoản cho phép xem danh sách/chi tiết, lịch sử và hủy đơn hợp lệ. Trạng thái đơn tách biệt thanh toán; không tạo giao dịch thanh toán trong luồng này.

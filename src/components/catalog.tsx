@@ -1,5 +1,4 @@
 "use client";
-import Image from "next/image";
 import { todayVN } from "@/lib/client-api";
 import { Availability, useAvailability } from "./availability";
 import Link from "next/link";
@@ -11,49 +10,46 @@ import {
   type ReactNode,
   type FormEvent,
 } from "react";
-import { DestinationChoice, StarChoice } from "./search-choices";
+import { DestinationChoice } from "./search-choices";
+import {
+  AttractionDateField,
+  AttractionTicketField,
+  HotelDateRangeField,
+  HotelPartyField,
+  RestaurantDateTimeField,
+  RestaurantPartyField,
+  daysBetweenISO,
+} from "./search-fields";
+import { PlaceCard, type PlaceCardItem } from "./place-card";
 import { Icon } from "@/components/ui/icon";
+import { useSession } from "./session-provider";
 const services = [
   { id: "hotels", label: "Khách sạn", icon: "hotel" },
   { id: "restaurants", label: "Nhà hàng", icon: "restaurant" },
   { id: "attractions", label: "Điểm tham quan", icon: "place" },
 ] as const;
-type Place = {
-  id: number;
-  name: string;
-  thumbnail: string | null;
-  city_raw: string | null;
-  address_full: string | null;
-  source_url: string | null;
-  destinations: { name: string } | null;
-  hotel_details?: { star_rating: number | null } | null;
-};
 type Result = {
-  data: Place[];
+  data: PlaceCardItem[];
   pagination: { total: number; totalPages: number; page: number };
 };
-function PlaceImage({ place }: { place: Place }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className="place-image">
-      {place.thumbnail && !failed ? (
-        <Image
-          src={place.thumbnail}
-          alt={place.name}
-          fill
-          sizes="(max-width: 640px) 90vw, (max-width: 1100px) 45vw, 25vw"
-          unoptimized
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <span className="image-fallback">
-          <Icon name="missingImage" aria-hidden="true" />
-          Chưa có ảnh
-        </span>
-      )}
-    </div>
-  );
+function paginationItems(current: number, total: number): (number | "ellipsis")[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, "ellipsis", total];
+  }
+  if (current >= total - 3) {
+    return [1, "ellipsis", total - 4, total - 3, total - 2, total - 1, total];
+  }
+  return [1, "ellipsis", current - 1, current, current + 1, "ellipsis", total];
 }
+function parsePositiveInt(raw: string | null | undefined, fallback: number, min = 1, max = 1000): number {
+  const n = Number.parseInt(String(raw ?? ""), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 function SearchForm({
   service,
   initialRegion,
@@ -69,18 +65,49 @@ function SearchForm({
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
-  function updateChoice(name: string, value: string) {
-    const values = formRef.current
-      ? Object.fromEntries(
-          [...new FormData(formRef.current)].map(([k, v]) => [k, String(v)]),
-        )
-      : draft;
-    onDraft({ ...values, [name]: value });
-  }
   const dates = useSearchParams();
   const valueOf = (name: string) => draft[name] ?? dates.get(name);
+  const minDate = todayVN();
+
+  const [regionValue, setRegionValue] = useState(draft.region ?? initialRegion);
   const [startDate, setStartDate] = useState(valueOf("startDate") ?? "");
+  const [endDate, setEndDate] = useState(valueOf("endDate") ?? "");
+  const [rooms, setRooms] = useState(() => parsePositiveInt(valueOf("rooms"), 1, 1, 100));
+  const [adults, setAdults] = useState(() =>
+    parsePositiveInt(
+      valueOf("adults") ?? (service === "attractions" ? valueOf("quantity") : null),
+      service === "attractions" ? 1 : 2,
+      1,
+      1000,
+    ),
+  );
+  const [childrenCount, setChildrenCount] = useState(() =>
+    parsePositiveInt(valueOf("children"), 0, 0, 1000),
+  );
+  const [guestCount, setGuestCount] = useState(() =>
+    parsePositiveInt(valueOf("guestCount"), 2, 1, 1000),
+  );
+  const [startTime, setStartTime] = useState(valueOf("startTime") ?? "12:00");
+  const [endTime, setEndTime] = useState(valueOf("endTime") ?? "13:00");
   const [error, setError] = useState("");
+
+  function commitDraft(patch: Record<string, string>) {
+    onDraft({
+      region: regionValue,
+      startDate,
+      endDate,
+      rooms: String(rooms),
+      adults: String(adults),
+      children: String(childrenCount),
+      guestCount: String(guestCount),
+      quantity: String(adults + childrenCount),
+      startTime,
+      endTime,
+      ...(initialStars ? { stars: initialStars } : {}),
+      ...patch,
+    });
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -103,12 +130,19 @@ function SearchForm({
       if (value) params.set(name, value);
     }
     setError("");
-    const start = String(form.get("startDate") ?? "");
-    const end = String(form.get("endDate") ?? "");
-    if (
-      service === "hotels" &&
-      ((start && !end) || (!start && end) || (start && end <= start))
-    ) {
+    const start = String(form.get("startDate") ?? "").trim();
+    const end = String(form.get("endDate") ?? "").trim();
+    if (!start) {
+      setError(
+        service === "hotels"
+          ? "Vui lòng chọn ngày nhận phòng và trả phòng."
+          : service === "restaurants"
+            ? "Vui lòng chọn ngày dùng bữa."
+            : "Vui lòng chọn ngày tham quan.",
+      );
+      return;
+    }
+    if (service === "hotels" && (!end || end <= start)) {
       setError("Ngày trả phòng phải sau ngày nhận phòng.");
       return;
     }
@@ -116,10 +150,7 @@ function SearchForm({
       setError("Không thể tìm ngày trong quá khứ.");
       return;
     }
-    if (
-      service === "hotels" &&
-      (Date.parse(end) - Date.parse(start)) / 86400000 > 31
-    ) {
+    if (service === "hotels" && daysBetweenISO(start, end) > 31) {
       setError("Tối đa 31 đêm mỗi lần tìm kiếm.");
       return;
     }
@@ -133,10 +164,12 @@ function SearchForm({
     router.push(`/?${params}#catalog`, { scroll: false });
     document.getElementById("catalog")?.scrollIntoView({ block: "start" });
   }
+
   return (
     <form
       ref={formRef}
       className="search-form"
+      noValidate
       onSubmit={submit}
       action="/"
       onChange={(e) =>
@@ -148,107 +181,136 @@ function SearchForm({
       }
     >
       <input type="hidden" name="service" value={service} />
-      <DestinationChoice
-        service={service}
-        initialValue={draft.region ?? initialRegion}
-        onValueChange={(value) => updateChoice("region", value)}
-      />
-      <div className="search-dates">
-        <label className="search-field">
-          <span>
-            <Icon name="date" size={18} aria-hidden="true" />
-            {service === "hotels"
-              ? "Nhận phòng"
-              : service === "restaurants"
-                ? "Ngày dùng bữa"
-                : "Ngày tham quan"}
-          </span>
-          <input
-            type="date"
-            name="startDate"
-            aria-label={service === "hotels" ? "Ngày nhận phòng" : "Ngày đi"}
-            min={todayVN()}
-            value={startDate}
-            required
-            onChange={(e) => setStartDate(e.target.value)}
-          />
-        </label>
-        {service === "hotels" && (
-          <label className="search-field">
-            <span>Trả phòng</span>
-            <input
-              type="date"
-              name="endDate"
-              aria-label="Ngày trả phòng"
-              required
-              min={
-                startDate
-                  ? new Date(Date.parse(startDate) + 86400000)
-                      .toISOString()
-                      .slice(0, 10)
-                  : undefined
-              }
-              defaultValue={valueOf("endDate") ?? ""}
-            />
-          </label>
-        )}
-      </div>
-      {service === "hotels" && (
-        <StarChoice
-          initialValue={draft.stars ?? initialStars}
-          onValueChange={(value) => updateChoice("stars", value)}
+      {initialStars && <input type="hidden" name="stars" value={initialStars} />}
+
+      <div className="search-bar" data-service={service}>
+        <DestinationChoice
+          service={service}
+          initialValue={regionValue}
+          onValueChange={(value) => {
+            setRegionValue(value);
+            commitDraft({ region: value });
+          }}
         />
-      )}
-      <div className="search-party">
-        {(service === "hotels"
-          ? [
-              ["rooms", "Số phòng", 1, 100, 1],
-              ["adults", "Người lớn", 1, 1000, 2],
-              ["children", "Trẻ em", 0, 1000, 0],
-            ]
-          : service === "restaurants"
-            ? [["guestCount", "Số khách", 1, 1000, 2]]
-            : [["quantity", "Số vé", 1, 1000, 1]]
-        ).map(([name, label, min, max, value]) => (
-          <label className="search-field" key={name}>
-            <span>{label}</span>
-            <input
-              type="number"
-              name={String(name)}
-              min={Number(min)}
-              max={Number(max)}
-              step={1}
-              required
-              defaultValue={valueOf(String(name)) ?? value}
+
+        {service === "hotels" && (
+          <>
+            <HotelDateRangeField
+              startDate={startDate}
+              endDate={endDate}
+              minDate={minDate}
+              onStartDateChange={(value) => {
+                setStartDate(value);
+                setError("");
+                commitDraft({ startDate: value });
+              }}
+              onEndDateChange={(value) => {
+                setEndDate(value);
+                setError("");
+                commitDraft({ endDate: value });
+              }}
             />
-          </label>
-        ))}
-        {service === "restaurants" &&
-          ["startTime", "endTime"].map((name, i) => (
-            <label className="search-field" key={name}>
-              <span>{i ? "Giờ kết thúc" : "Giờ bắt đầu"}</span>
-              <input
-                type="time"
-                name={name}
-                required
-                defaultValue={valueOf(name) ?? (i ? "13:00" : "12:00")}
-              />
-            </label>
-          ))}
+            <HotelPartyField
+              rooms={rooms}
+              adults={adults}
+              childrenCount={childrenCount}
+              onRoomsChange={(value) => {
+                setRooms(value);
+                commitDraft({ rooms: String(value) });
+              }}
+              onAdultsChange={(value) => {
+                setAdults(value);
+                commitDraft({ adults: String(value) });
+              }}
+              onChildrenChange={(value) => {
+                setChildrenCount(value);
+                commitDraft({ children: String(value) });
+              }}
+            />
+          </>
+        )}
+
+        {service === "restaurants" && (
+          <>
+            <RestaurantDateTimeField
+              startDate={startDate}
+              startTime={startTime}
+              endTime={endTime}
+              minDate={minDate}
+              onStartDateChange={(value) => {
+                setStartDate(value);
+                setError("");
+                commitDraft({ startDate: value });
+              }}
+              onStartTimeChange={(value) => {
+                setStartTime(value);
+                setError("");
+                commitDraft({ startTime: value });
+              }}
+              onEndTimeChange={(value) => {
+                setEndTime(value);
+                setError("");
+                commitDraft({ endTime: value });
+              }}
+            />
+            <RestaurantPartyField
+              guestCount={guestCount}
+              onGuestCountChange={(value) => {
+                setGuestCount(value);
+                commitDraft({ guestCount: String(value) });
+              }}
+            />
+          </>
+        )}
+
+        {service === "attractions" && (
+          <>
+            <AttractionDateField
+              startDate={startDate}
+              minDate={minDate}
+              onStartDateChange={(value) => {
+                setStartDate(value);
+                setError("");
+                commitDraft({ startDate: value });
+              }}
+            />
+            <AttractionTicketField
+              adults={adults}
+              childrenCount={childrenCount}
+              onAdultsChange={(value) => {
+                setAdults(value);
+                commitDraft({
+                  adults: String(value),
+                  quantity: String(value + childrenCount),
+                });
+              }}
+              onChildrenChange={(value) => {
+                setChildrenCount(value);
+                commitDraft({
+                  children: String(value),
+                  quantity: String(adults + value),
+                });
+              }}
+            />
+          </>
+        )}
+
+        <button className="button primary search-button" type="submit">
+          <Icon name="search" size={18} aria-hidden="true" />
+          <span>Tìm kiếm</span>
+        </button>
       </div>
+
       {error && (
         <p role="alert" className="field-error">
           {error}
         </p>
       )}
-      <button className="button primary search-button" type="submit">
-        <Icon name="search" size={18} aria-hidden="true" />
-        Tìm kiếm
-      </button>
     </form>
   );
 }
 export function Catalog({ children }: { children: ReactNode }) {
+  const { user } = useSession();
   const params = useSearchParams();
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>(
     {},
@@ -333,6 +395,7 @@ export function Catalog({ children }: { children: ReactNode }) {
     result?.data.map((p) => p.id) ?? [],
     service,
     availabilityQuery.toString(),
+    user?.id ?? null,
   );
   function pageHref(next: number) {
     const p = new URLSearchParams(params);
@@ -361,7 +424,7 @@ export function Catalog({ children }: { children: ReactNode }) {
           ))}
         </div>
         <SearchForm
-          key={`${service}:${region}:${search}:${stars}:${params.get("startDate")}:${params.get("endDate")}`}
+          key={`${service}:${draftQuery}`}
           service={service}
           initialRegion={region}
           initialStars={stars}
@@ -380,9 +443,33 @@ export function Catalog({ children }: { children: ReactNode }) {
               {city}
             </Link>
           ))}
-          <span className="catalog-notice">
-            Kiểm tra còn chỗ theo ngày · Chưa giữ chỗ
-          </span>
+          {user ? (
+            <span
+              className="catalog-notice member-voucher-badge"
+              title="Mặc định giảm 5% cho tất cả dịch vụ khi đăng nhập"
+            >
+              <span className="member-voucher-text">Giảm Giá 5%</span>
+              <span className="member-voucher-divider" aria-hidden="true" />
+              <span className="member-voucher-icon" aria-hidden="true">
+                <Icon
+                  name={services.find((x) => x.id === service)?.icon ?? "booking"}
+                  size={16}
+                />
+              </span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="catalog-notice catalog-auth-shortcut"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent("tripmate:open-auth"))
+              }
+            >
+              <Icon name="account" size={16} aria-hidden="true" />
+              <span>Đăng nhập hoặc đăng ký để nhận ưu đãi độc quyền</span>
+              <Icon name="forward" size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
         <noscript>
           <p>Bật JavaScript để tải danh mục và sử dụng tìm kiếm.</p>
@@ -405,24 +492,6 @@ export function Catalog({ children }: { children: ReactNode }) {
                 {services.find((x) => x.id === service)?.label} cho hành trình
                 tiếp theo của bạn.
               </p>
-            </div>
-            <a href="#search" className="text-link">
-              Thay đổi tìm kiếm{" "}
-              <Icon name="forward" size={18} aria-hidden="true" />
-            </a>
-          </div>
-          <div className="catalog-toolbar">
-            <div className="filter-links">
-              {services.map(({ id, label }) => (
-                <Link
-                  key={id}
-                  href={`/?service=${id}${region ? `&region=${encodeURIComponent(region)}` : ""}#catalog`}
-                  aria-current={service === id ? "page" : undefined}
-                  scroll={false}
-                >
-                  {label}
-                </Link>
-              ))}
             </div>
             <span className="result-count" role="status">
               {loading
@@ -460,32 +529,19 @@ export function Catalog({ children }: { children: ReactNode }) {
           ) : result && result.data.length > 0 ? (
             <div className="place-grid">
               {result.data.map((place) => (
-                <article className="place-card" key={place.id}>
-                  <PlaceImage place={place} />
-                  <div className="place-body">
-                    <div className="place-meta">
-                      <span>
-                        {place.destinations?.name ??
-                          place.city_raw ??
-                          "Việt Nam"}
-                      </span>
-                      {place.hotel_details?.star_rating ? (
-                        <span>{place.hotel_details.star_rating} sao</span>
-                      ) : null}
-                    </div>
-                    <h3><Link href={`/services/${service}/${place.id}?${params.toString()}`}>{place.name}</Link></h3>
+                <PlaceCard
+                  key={place.id}
+                  place={place}
+                  service={service}
+                  detailHref={`/services/${service}/${place.id}?${params.toString()}`}
+                  extraContent={
                     <Availability
                       service={service}
                       enabled={!!availabilityQuery.size}
                       state={availability[place.id]}
                     />
-                    <p className="place-address">
-                      <Icon name="place" size={18} aria-hidden="true" />
-                      {place.address_full ?? "Địa chỉ đang được cập nhật"}
-                    </p>
-                    <Link className="button secondary service-detail-link" href={`/services/${service}/${place.id}?${params.toString()}`}>Xem chi tiết và đặt</Link>
-                  </div>
-                </article>
+                  }
+                />
               ))}
             </div>
           ) : (
@@ -504,23 +560,58 @@ export function Catalog({ children }: { children: ReactNode }) {
           {result && result.pagination.totalPages > 1 ? (
             <nav className="pagination" aria-label="Trang kết quả">
               {page > 1 ? (
-                <Link className="button secondary" href={pageHref(page - 1)}>
-                  <Icon name="previous" size={18} aria-hidden="true" />
-                  Trước
+                <Link className="page-nav-btn" href={pageHref(page - 1)}>
+                  <Icon name="previous" size={16} aria-hidden="true" />
+                  <span>Trước</span>
                 </Link>
               ) : (
-                <span />
+                <span className="page-nav-btn is-disabled" aria-disabled="true">
+                  <Icon name="previous" size={16} aria-hidden="true" />
+                  <span>Trước</span>
+                </span>
               )}
-              <span>
-                Trang {page} / {result.pagination.totalPages}
-              </span>
+
+              <div className="page-numbers">
+                {paginationItems(page, result.pagination.totalPages).map((item, idx) =>
+                  item === "ellipsis" ? (
+                    <span
+                      key={`ellipsis-${idx}`}
+                      className="page-ellipsis"
+                      aria-hidden="true"
+                    >
+                      …
+                    </span>
+                  ) : item === page ? (
+                    <span
+                      key={item}
+                      className="page-num-btn is-active"
+                      aria-current="page"
+                    >
+                      {item}
+                    </span>
+                  ) : (
+                    <Link
+                      key={item}
+                      className="page-num-btn"
+                      href={pageHref(item)}
+                      aria-label={`Trang ${item}`}
+                    >
+                      {item}
+                    </Link>
+                  ),
+                )}
+              </div>
+
               {page < result.pagination.totalPages ? (
-                <Link className="button secondary" href={pageHref(page + 1)}>
-                  Tiếp
-                  <Icon name="next" size={18} aria-hidden="true" />
+                <Link className="page-nav-btn" href={pageHref(page + 1)}>
+                  <span>Sau</span>
+                  <Icon name="next" size={16} aria-hidden="true" />
                 </Link>
               ) : (
-                <span />
+                <span className="page-nav-btn is-disabled" aria-disabled="true">
+                  <span>Sau</span>
+                  <Icon name="next" size={16} aria-hidden="true" />
+                </span>
               )}
             </nav>
           ) : null}

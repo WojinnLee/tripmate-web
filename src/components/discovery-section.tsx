@@ -1,33 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
-type Place = {
-  id: number;
-  name: string;
-  thumbnail: string | null;
-  address_full: string | null;
-  source_url: string | null;
-};
-function Photo({ place }: { place: Place }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className="place-image">
-      {place.thumbnail && !failed ? (
-        <Image
-          src={place.thumbnail}
-          alt={place.name}
-          fill
-          unoptimized
-          sizes="300px"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <span className="image-fallback">Chưa có ảnh</span>
-      )}
-    </div>
-  );
-}
+import { Icon } from "@/components/ui/icon";
+import { PlaceCard, type PlaceCardItem } from "./place-card";
 export function DiscoverySection({
   service,
   title,
@@ -35,7 +10,7 @@ export function DiscoverySection({
   service: string;
   title: string;
 }) {
-  const [places, setPlaces] = useState<Place[]>([]),
+  const [places, setPlaces] = useState<PlaceCardItem[]>([]),
     [status, setStatus] = useState("Đang tải…"),
     [retry, setRetry] = useState(0);
 
@@ -69,6 +44,12 @@ export function DiscoverySection({
                 : "Thêm những điểm dừng thú vị vào hành trình."}
           </p>
         </div>
+        <Link
+          className="text-link discovery-more-link"
+          href={`/?service=${service}&submitted=1#catalog`}
+        >
+          Xem tất cả <Icon name="forward" size={16} />
+        </Link>
       </div>
       {status && (
         <p role="status">
@@ -85,16 +66,12 @@ export function DiscoverySection({
         aria-label={title}
       >
         {places.map((p) => (
-          <article className="place-card" key={p.id}>
-            <Photo place={p} />
-            <div className="place-body">
-              <h3 title={p.name}><Link href={`/services/${service}/${p.id}`}>{p.name}</Link></h3>
-              <p title={p.address_full ?? undefined}>
-                {p.address_full ?? "Địa chỉ đang cập nhật"}
-              </p>
-              <Link className="text-link service-detail-link" href={`/services/${service}/${p.id}`}>Xem chi tiết và đặt</Link>
-            </div>
-          </article>
+          <PlaceCard
+            key={p.id}
+            place={p}
+            service={service}
+            detailHref={`/services/${service}/${p.id}`}
+          />
         ))}
       </div>
     </section>

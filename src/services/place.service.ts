@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getPlaceReviewStatsMap } from "@/services/engagement.service";
 
 export type PlaceKind = "HOTEL" | "RESTAURANT" | "ATTRACTION";
 export type PlaceFilters = {
@@ -20,7 +21,7 @@ function buildWhere(filters: PlaceFilters): Prisma.placesWhereInput {
 const imageOrder = [{ is_default: "desc" }, { sort_order: "asc" }, { id: "asc" }] satisfies Prisma.place_imagesOrderByWithRelationInput[];
 
 export async function listPlaces(filters: PlaceFilters) {
-  return prisma.$transaction(async (tx) => {
+  const { data, total } = await prisma.$transaction(async (tx) => {
     const where = buildWhere(filters);
     // Existing columns use utf8mb4_bin. Parameterized SQL finds only matching
     // IDs with case-insensitive, literal substring matching. Prisma still does
@@ -46,23 +47,46 @@ export async function listPlaces(filters: PlaceFilters) {
       include: {
         destinations: true,
         place_images: { orderBy: imageOrder, take: 1 },
-        hotel_details: filters.kind === "HOTEL",
+        hotel_details: filters.kind === "HOTEL"
+          ? {
+              include: {
+                room_types: {
+                  where: { reference_price: { not: null } },
+                  orderBy: { reference_price: "asc" },
+                  take: 1,
+                  select: { reference_price: true },
+                },
+              },
+            }
+          : false,
         restaurant_details: filters.kind === "RESTAURANT",
         attraction_details: filters.kind === "ATTRACTION"
           ? { include: { attraction_categories: true } } : false,
       },
     });
     const total = await tx.places.count({ where });
-    return {
-      data: data.map((place) => ({ ...place, thumbnail: place.place_images[0]?.url ?? null })),
-      pagination: {
-        page: filters.page,
-        limit: filters.limit,
-        total,
-        totalPages: Math.ceil(total / filters.limit),
-      },
-    };
+    return { data, total };
   }, { isolationLevel: "RepeatableRead" });
+
+  const reviewStats = await getPlaceReviewStatsMap(data.map((p) => p.id));
+
+  return {
+    data: data.map((place) => {
+      const stats = reviewStats.get(place.id);
+      return {
+        ...place,
+        thumbnail: place.place_images[0]?.url ?? null,
+        review_count: stats?.totalReviews ?? 0,
+        review_average: stats?.averageRating ?? null,
+      };
+    }),
+    pagination: {
+      page: filters.page,
+      limit: filters.limit,
+      total,
+      totalPages: Math.ceil(total / filters.limit),
+    },
+  };
 }
 
 export function getPlace(id: number, kind?: PlaceKind) {

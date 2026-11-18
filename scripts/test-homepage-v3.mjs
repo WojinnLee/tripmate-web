@@ -376,6 +376,23 @@ try {
     await click(".auth-email-action");
     await until(() => !document.querySelector(".auth-dialog")?.open, "login");
     await p.goto(base);
+    await until(
+      () =>
+        document
+          .querySelector(".member-voucher-badge")
+          ?.textContent.includes("Giảm Giá 5%"),
+      "member voucher badge",
+    );
+    check(
+      `${width}: member voucher badge shown after login`,
+      await p.eval(
+        () =>
+          document
+            .querySelector(".member-voucher-badge")
+            ?.textContent.includes("Giảm Giá 5%") &&
+          !document.querySelector(".catalog-auth-shortcut"),
+      ),
+    );
     await click(".account-trigger");
     check(
       `${width}: refreshed session + no ADMIN menu`,

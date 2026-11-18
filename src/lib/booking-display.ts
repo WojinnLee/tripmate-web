@@ -42,6 +42,7 @@ export type Booking = {
     reason: string | null;
     policy: string;
     holdPolicy: string;
+    refundEligibleAmount?: string;
   };
 };
 

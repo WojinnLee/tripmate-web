@@ -1,12 +1,18 @@
 import { AccountMenu } from "./account-menu";
+import Image from "next/image";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
+import tripMateLogo from "../../public/images/logo/tripmate_logo_blue_transparent.png";
 export function Brand() {
   return (
     <Link href="/" className="brand" aria-label="TripMate — Trang chủ">
-      <span>
-        Trip<span className="brand-mate">Mate</span>
-      </span>
+      <Image
+        src={tripMateLogo}
+        alt="TripMate"
+        sizes="(max-width: 640px) 130px, 180px"
+        preload
+        className="brand-logo"
+      />
     </Link>
   );
 }
@@ -18,7 +24,6 @@ export function SiteHeader() {
       </a>
       <div className="container header-top">
         <Brand />
-        <span className="brand-caption">Bạn đồng hành trên mọi chuyến đi</span>
         <div className="header-utilities">
           <span className="locale">
             <Icon name="language" size={18} aria-hidden="true" /> Tiếng Việt{" "}
@@ -53,6 +58,7 @@ export function SiteFooter() {
         </div>
         <div>
           <h2>Cùng TripMate</h2>
+          <Link href="/#planner">Trợ lý AI Lịch trình</Link>
           <a href="#destinations">Điểm đến Việt Nam</a>
           <a href="#help">Hướng dẫn khám phá</a>
           <a href="#search">Tìm địa điểm</a>

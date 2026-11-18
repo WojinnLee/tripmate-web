@@ -1,12 +1,13 @@
 import { endpoint, body } from "./endpoint";
 import { positiveInteger, parsePagination, InvalidInputError } from "./pagination";
 import { successResponse } from "./response";
-import { requireUser, destroySession } from "@/lib/auth/session";
+import { requireUser, currentUser, destroySession } from "@/lib/auth/session";
 import * as v from "@/lib/validations/business";
 import * as auth from "@/services/auth.service";
 import * as inventory from "@/services/inventory.service";
 import * as booking from "@/services/booking.service";
 import * as payment from "@/services/payment.service";
+import { cancelAndRefund } from "@/services/payment-flow.service";
 
 export const pathId = (params: Record<string, string>, key = "id") => positiveInteger(params[key], key);
 export function pageInput(request: Request, extra: string[] = []) {
@@ -22,15 +23,15 @@ export const loginPost = endpoint("public", async r => auth.login(await body(r, 
 export const logoutPost = endpoint("public", async () => destroySession());
 export const meGet = endpoint("user", async () => requireUser());
 export const mePatch = endpoint("user", async (r, _p, actor) => auth.updateProfile(actor, await body(r, v.profileSchema)));
-export const hotelAvailabilityGet = endpoint("public", async (r, p) => inventory.hotelAvailability(pathId(p), v.hotelQuery.parse(v.queryObject(r))));
+export const hotelAvailabilityGet = endpoint("public", async (r, p) => inventory.hotelAvailability(pathId(p), v.hotelQuery.parse(v.queryObject(r)), Boolean(await currentUser())));
 export const hotelRoomsGet = endpoint("public", async (_r, p) => inventory.hotelRooms(pathId(p)));
 export const roomRatesGet = endpoint("public", async (r, p) => inventory.roomRates(pathId(p), v.hotelQuery.parse(v.queryObject(r))));
 export const restaurantAvailabilityGet = endpoint("public", async (r, p) => inventory.restaurantAvailability(pathId(p), v.restaurantQuery.parse(v.queryObject(r))));
 export const ticketsGet = endpoint("public", async (_r, p) => inventory.attractionTickets(pathId(p)));
-export const attractionAvailabilityGet = endpoint("public", async (r, p) => inventory.attractionAvailability(pathId(p), v.ticketQuery.parse(v.queryObject(r))));
+export const attractionAvailabilityGet = endpoint("public", async (r, p) => inventory.attractionAvailability(pathId(p), v.ticketQuery.parse(v.queryObject(r)), Boolean(await currentUser())));
 export const bookingsPost = endpoint("user", async (r, _p, a) => booking.createBooking(a, await body(r, v.bookingSchema), r.headers.get("idempotency-key")), 201);
 export const bookingsGet = endpoint("user", async (r, _p, a) => { const page = pageInput(r); return pageResponse(await booking.listBookings(a, page.skip, page.limit), { page: page.page, limit: page.limit }); });
 export const bookingGet = endpoint("user", async (_r, p, a) => booking.getBooking(a, pathId(p)));
-export const bookingCancelPatch = endpoint("user", async (_r, p, a) => booking.changeBookingStatus(a, pathId(p), "CANCELLED"));
+export const bookingCancelPatch = endpoint("user", async (_r, p, a) => cancelAndRefund(a, pathId(p)));
 export const paymentsGet = endpoint("user", async (_r, p, a) => payment.getPayments(a, pathId(p)));
 export const paymentsPost = endpoint("user", async (r, p, a) => payment.createPayment(a, pathId(p), await body(r, v.paymentSchema)), 201);

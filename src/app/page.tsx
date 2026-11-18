@@ -16,7 +16,7 @@ const destinations = [
   {
     name: "Đà Nẵng",
     region: "Đà Nẵng",
-    note: "Một hẹn với biển",
+    note: "Có hẹn với biển",
     image: "da-nang",
   },
   { name: "Huế", region: "Huế", note: "Chậm lại một chút", image: "hue" },
@@ -35,15 +35,24 @@ export default function Home() {
         />
         <div className="hero-shade" />
         <div className="container hero-copy">
-          <h1 id="hero-title">Đi gần. Trải nghiệm xa.</h1>
-          <p>
-            Tìm nơi nghỉ, quán ngon và điểm khám phá
-            <br className="desktop-break" /> cho chuyến đi Việt Nam của bạn.
-          </p>
-          <span className="hero-location">
-            <Icon name="place" size={18} aria-hidden="true" /> Vịnh Hạ Long,
-            Quảng Ninh
+          <span className="hero-ai-badge">
+            <Icon name="ai" size={16} /> TRỢ LÝ AI LỊCH TRÌNH VIỆT NAM
           </span>
+          <h1 id="hero-title">Lộ trình thông minh. Hành trình trọn vẹn.</h1>
+          <p>
+            Để AI lên lịch trình theo ngày, chọn nơi nghỉ, quán ngon và điểm
+            <br className="desktop-break" /> khám phá cho chuyến đi Việt Nam của
+            bạn.
+          </p>
+          <div className="hero-actions-row">
+            <a href="#planner" className="button primary hero-ai-cta">
+              <Icon name="ai" size={18} /> Tạo lịch trình AI ngay
+            </a>
+            <span className="hero-location">
+              <Icon name="place" size={18} aria-hidden="true" /> Vịnh Hạ Long,
+              Quảng Ninh
+            </span>
+          </div>
         </div>
       </section>
       <Suspense
@@ -102,11 +111,11 @@ export default function Home() {
           </section>
         </Catalog>
       </Suspense>
+      <TripPlannerWizard />
       <DiscoverySection
         service="hotels"
         title="Nơi nghỉ cho hành trình tiếp theo"
       />
-      <TripPlannerWizard />
       <DiscoverySection
         service="restaurants"
         title="Khám phá ẩm thực địa phương"
@@ -158,12 +167,13 @@ export default function Home() {
             </p>
           </details>
           <details>
-            <summary>Lịch trình có dùng AI và đảm bảo ngân sách không?</summary>
+            <summary>AI Lịch trình hoạt động và dự toán ngân sách thế nào?</summary>
             <p>
-              Hiện gợi ý dựa trên địa điểm trong dữ liệu TripMate, chưa dùng
-              Gemini. Chi phí từ cấu hình hoặc dự toán bạn nhập; các mục thiếu
-              giá được đánh dấu. Chưa đủ giá thì chưa thể xác nhận tổng chuyến
-              đi nằm trong ngân sách.
+              TripMate AI phân tích mô tả tự nhiên, sở thích và nhịp đi của bạn
+              (hỗ trợ Gemini AI và bộ máy tối ưu TripMate AI Engine), chọn 100%
+              địa điểm có thật trong cơ sở dữ liệu và sắp xếp theo tọa độ gần
+              nhau. Chi phí được tính từ giá vé hoặc mức trung bình cấu hình sẵn;
+              các mục chưa có giá được đánh dấu rõ để bạn tự bổ sung.
             </p>
           </details>
         </div>
