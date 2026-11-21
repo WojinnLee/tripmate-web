@@ -46,7 +46,19 @@ export const bookingSchema = z.strictObject({
   ])).min(1).max(10),
 });
 export type BookingInput = z.infer<typeof bookingSchema>;
-export const profileSchema = z.strictObject({ fullName: z.string().trim().min(1).max(120).optional(), phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/).nullable().optional(), avatarUrl: z.url().max(2048).refine(s => s.startsWith("https://"), "URL phải dùng HTTPS").nullable().optional() }).refine(v => Object.keys(v).length > 0);
+export const profileSchema = z.strictObject({
+  fullName: z.string().trim().min(1).max(120).optional(),
+  phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,30}$/).nullable().optional(),
+  avatarUrl: z.url().max(2048).refine(s => s.startsWith("https://"), "URL phải dùng HTTPS").nullable().optional(),
+  displayName: z.string().trim().max(80).nullable().optional(),
+  dateOfBirth: date.nullable().optional(),
+  nationality: z.string().trim().max(80).nullable().optional(),
+  gender: z.enum(["Nam", "Nữ", "Khác", "Không muốn tiết lộ"]).nullable().optional(),
+  address: z.string().trim().max(255).nullable().optional(),
+  passportNumber: z.string().trim().max(40).nullable().optional(),
+  passportCountry: z.string().trim().max(80).nullable().optional(),
+  passportExpiry: date.nullable().optional(),
+}).refine(v => Object.keys(v).length > 0);
 export const registerSchema = z.strictObject({ email, password: z.string().min(8).max(12), fullName: z.string().trim().min(1).max(120).default("Thành viên TripMate") });
 export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
 export const tripSchema = z.strictObject({ title: text, description: note.nullable().optional(), destinationId: id.nullable().optional(), startDate: date, endDate: date, estimatedBudget: money.default("0"), currency, status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).default("DRAFT") });

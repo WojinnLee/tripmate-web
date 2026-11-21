@@ -4,7 +4,25 @@ import { randomBytes, createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api/errors";
 
-export const publicUser = { id: true, email: true, full_name: true, phone: true, avatar_url: true, role: true, status: true, created_at: true, updated_at: true } as const;
+export const publicUser = {
+  id: true,
+  email: true,
+  full_name: true,
+  display_name: true,
+  phone: true,
+  avatar_url: true,
+  date_of_birth: true,
+  nationality: true,
+  gender: true,
+  address: true,
+  passport_number: true,
+  passport_country: true,
+  passport_expiry: true,
+  role: true,
+  status: true,
+  created_at: true,
+  updated_at: true,
+} as const;
 export type Actor = { id: number; role: "USER" | "ADMIN" };
 const ttl = 60 * 60 * 24 * 7;
 const cookieName = process.env.NODE_ENV === "production" ? "__Host-tripmate_session" : "tripmate_session";

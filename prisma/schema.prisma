@@ -129,6 +129,8 @@ model place_images {
 model places {
   booking_items            booking_items[]
   trip_items               trip_items[]
+  user_favorites           user_favorites[]
+  place_reviews            place_reviews[]
   id                       Int                   @id @default(autoincrement())
   source_id                Int
   external_id              String                @db.VarChar(128)
@@ -276,25 +278,83 @@ enum TripStatus {
   PLANNED
   COMPLETED
 }
+enum ReviewStatus {
+  VISIBLE
+  HIDDEN
+}
 
 model users {
-  id              Int        @id @default(autoincrement())
-  email           String     @unique @db.VarChar(254)
-  password_hash   String     @db.VarChar(255)
-  full_name       String     @db.VarChar(120)
-  phone           String?    @db.VarChar(30)
-  avatar_url      String?    @db.VarChar(2048)
-  role            UserRole   @default(USER)
-  status          UserStatus @default(ACTIVE)
-  created_at      DateTime   @default(now()) @db.DateTime(3)
-  updated_at      DateTime   @updatedAt @db.DateTime(3)
-  sessions        user_sessions[]
-  bookings        bookings[]
-  booking_history booking_status_history[]
-  payment_history payment_status_history[]
-  owned_trips     trips[]
-  memberships     trip_members[]
+  id               Int        @id @default(autoincrement())
+  email            String     @unique @db.VarChar(254)
+  password_hash    String     @db.VarChar(255)
+  full_name        String     @db.VarChar(120)
+  display_name     String?    @db.VarChar(80)
+  phone            String?    @db.VarChar(30)
+  avatar_url       String?    @db.VarChar(2048)
+  date_of_birth    DateTime?  @db.Date
+  nationality      String?    @db.VarChar(80)
+  gender           String?    @db.VarChar(30)
+  address          String?    @db.VarChar(255)
+  passport_number  String?    @db.VarChar(40)
+  passport_country String?    @db.VarChar(80)
+  passport_expiry  DateTime?  @db.Date
+  role             UserRole   @default(USER)
+  status           UserStatus @default(ACTIVE)
+  created_at       DateTime   @default(now()) @db.DateTime(3)
+  updated_at       DateTime   @updatedAt @db.DateTime(3)
+  sessions         user_sessions[]
+  bookings         bookings[]
+  booking_history  booking_status_history[]
+  payment_history  payment_status_history[]
+  owned_trips      trips[]
+  memberships      trip_members[]
+  favorites        user_favorites[]
+  reviews          place_reviews[]
+  oauth_accounts   user_oauth_accounts[]
   @@index([role, status])
+}
+
+model user_favorites {
+  user_id    Int
+  place_id   Int
+  created_at DateTime @default(now()) @db.DateTime(3)
+  user       users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_user_favorites_user")
+  place      places   @relation(fields: [place_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_user_favorites_place")
+  @@id([user_id, place_id])
+  @@index([place_id], map: "ix_user_favorites_place")
+}
+
+model place_reviews {
+  id               String       @id @db.VarChar(36)
+  place_id         Int
+  user_id          Int
+  booking_id       Int?
+  rating           Int
+  comment          String       @db.Text
+  verified_booking Boolean      @default(false)
+  status           ReviewStatus @default(VISIBLE)
+  created_at       DateTime     @default(now()) @db.DateTime(3)
+  updated_at       DateTime     @updatedAt @db.DateTime(3)
+  place            places       @relation(fields: [place_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_place_reviews_place")
+  user             users        @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_place_reviews_user")
+  booking          bookings?    @relation(fields: [booking_id], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_place_reviews_booking")
+  @@unique([place_id, user_id], map: "uq_place_reviews_user_place")
+  @@index([place_id, status, created_at], map: "ix_place_reviews_place_status")
+  @@index([user_id], map: "ix_place_reviews_user")
+  @@index([booking_id], map: "ix_place_reviews_booking")
+}
+
+model user_oauth_accounts {
+  id                  Int      @id @default(autoincrement())
+  user_id             Int
+  provider            String   @db.VarChar(20)
+  provider_account_id String   @db.VarChar(191)
+  email               String?  @db.VarChar(254)
+  created_at          DateTime @default(now()) @db.DateTime(3)
+  updated_at          DateTime @updatedAt @db.DateTime(3)
+  user                users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_oauth_user")
+  @@unique([provider, provider_account_id], map: "uq_oauth_provider_account")
+  @@index([user_id], map: "ix_oauth_user")
 }
 
 model user_sessions {
@@ -412,6 +472,7 @@ model bookings {
   history         booking_status_history[]
   payments        payments[]
   trip_links      trip_bookings[]
+  reviews         place_reviews[]
   @@unique([user_id, idempotency_key])
   @@index([user_id, created_at])
   @@index([status, created_at])

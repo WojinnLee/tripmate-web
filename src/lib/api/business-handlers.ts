@@ -1,7 +1,7 @@
 import { endpoint, body } from "./endpoint";
 import { positiveInteger, parsePagination, InvalidInputError } from "./pagination";
 import { successResponse } from "./response";
-import { requireUser, currentUser, destroySession } from "@/lib/auth/session";
+import { currentUser, destroySession } from "@/lib/auth/session";
 import * as v from "@/lib/validations/business";
 import * as auth from "@/services/auth.service";
 import * as inventory from "@/services/inventory.service";
@@ -21,7 +21,7 @@ export function pageResponse(result: { data: unknown; total: number }, page: { p
 export const registerPost = endpoint("public", async r => auth.register(await body(r, v.registerSchema)), 201);
 export const loginPost = endpoint("public", async r => auth.login(await body(r, v.loginSchema)));
 export const logoutPost = endpoint("public", async () => destroySession());
-export const meGet = endpoint("user", async () => requireUser());
+export const meGet = endpoint("user", async () => auth.getProfile());
 export const mePatch = endpoint("user", async (r, _p, actor) => auth.updateProfile(actor, await body(r, v.profileSchema)));
 export const hotelAvailabilityGet = endpoint("public", async (r, p) => inventory.hotelAvailability(pathId(p), v.hotelQuery.parse(v.queryObject(r)), Boolean(await currentUser())));
 export const hotelRoomsGet = endpoint("public", async (_r, p) => inventory.hotelRooms(pathId(p)));
