@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, messageOf, RequestError, todayVN } from "@/lib/client-api";
 import { Icon } from "@/components/ui/icon";
@@ -228,8 +228,7 @@ function ServiceLoadingSkeleton() {
 
 export function ServiceBooking({ service, id }: { service: Service; id: number }) {
   const params = useSearchParams();
-  const router = useRouter();
-  const { user, setUser } = useSession();
+  const { user, setUser, syncFavorite } = useSession();
   const today = todayVN();
 
   const initialStart =
@@ -476,6 +475,7 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
         isFavorited: res.isFavorited,
         favoriteCount: res.favoriteCount,
       });
+      syncFavorite(id, res.isFavorited);
     } catch (cause) {
       if (cause instanceof RequestError && cause.status === 401) {
         setUser(null);
@@ -652,7 +652,14 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
         headers: { "Idempotency-Key": request.key },
         body: request.body,
       });
-      router.push(`/bookings/${booking.id}`);
+      setReview(false);
+      setAttempt(null);
+      setNotice(`Đã tạo đơn đặt #${booking.id}.`);
+      window.dispatchEvent(
+        new CustomEvent("tripmate:open-account", {
+          detail: { mode: "bookings", bookingId: booking.id },
+        }),
+      );
     } catch (err) {
       if (err instanceof RequestError && err.status < 500) {
         if (![401, 403, 429].includes(err.status)) setAttempt(null);
@@ -969,10 +976,20 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
             </>
           ) : null}
         </div>
-        <Link className="text-link bento-orders-link" href="/bookings">
+        <button
+          type="button"
+          className="text-link bento-orders-link"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent("tripmate:open-account", {
+                detail: { mode: "bookings" },
+              }),
+            )
+          }
+        >
           <Icon name="booking" size={16} />
           <span>Đơn của tôi</span>
-        </Link>
+        </button>
       </nav>
 
       {!place ? (
@@ -2371,9 +2388,19 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                       {attempt && !busy ? (
                         <p role="status">
                           Chưa xác định kết quả yêu cầu. Thử lại dùng cùng mã yêu cầu để tránh tạo trùng; bạn cũng có thể kiểm tra{" "}
-                          <Link className="text-link" href="/bookings">
+                          <button
+                            type="button"
+                            className="text-link"
+                            onClick={() =>
+                              window.dispatchEvent(
+                                new CustomEvent("tripmate:open-account", {
+                                  detail: { mode: "bookings" },
+                                }),
+                              )
+                            }
+                          >
                             đơn của tôi
-                          </Link>
+                          </button>
                           .
                         </p>
                       ) : null}

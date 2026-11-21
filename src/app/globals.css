@@ -9826,3 +9826,660 @@ a.page-num-btn:hover {
     transform: none;
   }
 }
+
+
+/* ============================================================================
+   Account Dialog & Personal Profile Redesign (Booking.com 3-Column Row Pattern)
+   ============================================================================ */
+
+.tm-dialog.account-dialog {
+  width: min(640px, calc(100% - 32px));
+  max-width: 640px;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 60px rgba(9, 25, 47, 0.22);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.tm-dialog.account-dialog.pf-dialog {
+  width: min(820px, calc(100% - 32px));
+  max-width: 820px;
+}
+
+.acc-modal-shell {
+  position: relative;
+  padding: 28px 32px 28px;
+}
+
+.acc-modal-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.acc-modal-close:hover {
+  background: var(--background);
+  color: var(--text);
+}
+
+.acc-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+/* Personal Info Sheet (Booking.com Reference Layout) */
+.pf-sheet {
+  display: block;
+}
+
+.pf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 20px;
+  padding-right: 28px;
+  border-bottom: 1px solid #e7e7e7;
+}
+
+.pf-header-copy h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: #1a1a1a;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.pf-header-copy p {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: #595959;
+  line-height: 1.45;
+}
+
+.pf-avatar-btn {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  border: 2px solid #ffb700;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.pf-avatar-circle {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #172b4d;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.pf-avatar-circle img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pf-avatar-cam {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 24px;
+  background: rgba(0, 0, 0, 0.52);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pf-avatar-editor {
+  padding: 16px 0;
+  border-bottom: 1px solid #e7e7e7;
+}
+
+.tm-dialog .pf-avatar-editor form {
+  margin-top: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.tm-dialog .pf-avatar-editor label span {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.pf-rows {
+  display: grid;
+}
+
+.pf-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 24px;
+  padding: 18px 0;
+  border-bottom: 1px solid #e7e7e7;
+}
+
+.pf-row-label {
+  font-size: 15px;
+  font-weight: 500;
+  color: #1a1a1a;
+  line-height: 1.45;
+}
+
+.pf-row-body {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.pf-val {
+  font-size: 14.5px;
+  color: #1a1a1a;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pf-placeholder {
+  font-size: 14.5px;
+  color: #595959;
+  line-height: 1.45;
+}
+
+.pf-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: #595959;
+  line-height: 1.5;
+}
+
+.pf-email-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pf-verified-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #008234;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.pf-email-callout {
+  margin-top: 8px;
+  padding: 16px;
+  border: 1px solid #e7e7e7;
+  border-radius: 8px;
+  background: #ffffff;
+  display: grid;
+  gap: 10px;
+}
+
+.pf-email-callout p {
+  margin: 0;
+  font-size: 13.5px;
+  color: #1a1a1a;
+  line-height: 1.5;
+}
+
+.pf-callout-link {
+  justify-self: start;
+  padding: 0;
+  background: transparent;
+  color: #006ce4;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.pf-callout-link:hover {
+  text-decoration: underline;
+}
+
+.pf-row-action {
+  justify-self: end;
+}
+
+.pf-action-link {
+  padding: 4px 0;
+  background: transparent;
+  color: #006ce4;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pf-action-link:hover {
+  text-decoration: underline;
+  color: #0057b8;
+}
+
+/* Inline Editor inside Row */
+.tm-dialog .pf-inline-form {
+  margin-top: 0;
+  display: grid;
+  gap: 12px;
+  max-width: 440px;
+}
+
+.tm-dialog .pf-inline-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.tm-dialog .pf-inline-form label span {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.tm-dialog .pf-inline-form input,
+.tm-dialog .pf-inline-form select {
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #868686;
+  font-size: 14px;
+  color: #1a1a1a;
+  background: #ffffff;
+  width: 100%;
+}
+
+.tm-dialog .pf-inline-form input:focus,
+.tm-dialog .pf-inline-form select:focus {
+  outline: none;
+  border-color: #006ce4;
+  box-shadow: 0 0 0 2px rgba(0, 108, 228, 0.18);
+}
+
+.pf-passport-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pf-passport-grid label:first-child {
+  grid-column: 1 / -1;
+}
+
+.pf-passport-summary {
+  display: grid;
+  gap: 2px;
+}
+
+.pf-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pf-inline-actions .button {
+  min-height: 36px;
+  padding: 6px 16px;
+  font-size: 13.5px;
+  border-radius: 6px;
+}
+
+/* Standalone Section Header for Other Dialog Modes (Bookings, Trips, Favorites, Admin) */
+.pf-section-header {
+  padding-right: 36px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pf-section-header h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pf-section-header p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* Status Banners */
+.acc-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.acc-banner.is-success {
+  background: #ecfdf3;
+  border: 1px solid #abefc6;
+  color: #067647;
+}
+
+.acc-banner.is-error {
+  background: #fef3f2;
+  border: 1px solid #fecdca;
+  color: var(--error);
+}
+
+/* Loading & Error States */
+.acc-loading-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.acc-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  animation: acc-spin 0.75s linear infinite;
+}
+
+@keyframes acc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.acc-error-state {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #fef3f2;
+  border: 1px solid #fecdca;
+  color: var(--error);
+  font-size: 13px;
+}
+
+/* Admin KPIs & List Records */
+.acc-admin-box {
+  display: grid;
+  gap: 16px;
+}
+
+.acc-admin-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.acc-kpi-card {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 4px;
+}
+
+.acc-kpi-card span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.acc-kpi-card strong {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.acc-kpi-card small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.acc-admin-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.acc-admin-actions .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.acc-list-section {
+  display: grid;
+  gap: 12px;
+}
+
+.acc-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.acc-external-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.acc-empty-card {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 28px 20px;
+  border-radius: 12px;
+  background: var(--background);
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.tm-fa-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.acc-empty-card svg,
+.acc-empty-card .tm-fa-icon {
+  color: var(--primary);
+}
+
+.acc-empty-card p {
+  margin: 0;
+  max-width: 420px;
+}
+
+.acc-record-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface);
+  display: grid;
+  gap: 10px;
+}
+
+.acc-record-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.acc-record-top h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.acc-record-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  margin-bottom: 4px;
+}
+
+.acc-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.acc-status-pill.is-positive {
+  background: #dcfae5;
+  color: #04250e;
+}
+
+.acc-status-pill.is-warning {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.acc-status-pill.is-negative {
+  background: #ffedea;
+  color: #831c1e;
+}
+
+.acc-status-pill.is-neutral {
+  background: var(--background);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.acc-record-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.acc-record-details span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.acc-record-price {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-record-meta {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.acc-pagination {
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
+.acc-trip-preview {
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.acc-trip-preview h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.acc-trip-preview-day h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--primary);
+}
+
+.acc-trip-preview-day p {
+  margin: 2px 0;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .acc-modal-shell {
+    padding: 20px 16px 20px;
+  }
+
+  .pf-header-copy h2 {
+    font-size: 22px;
+  }
+
+  .pf-row {
+    grid-template-columns: 1fr auto;
+    row-gap: 6px;
+  }
+
+  .pf-row-body {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+
+  .pf-passport-grid,
+  .acc-admin-kpis {
+    grid-template-columns: 1fr;
+  }
+}

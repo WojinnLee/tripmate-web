@@ -239,9 +239,19 @@ function ItineraryTimeline({
         </p>
         <div className="cmd-summary-actions">
           {savedTripId ? (
-            <Link href={`/trips/${savedTripId}`} className="button primary">
+            <button
+              type="button"
+              className="button primary"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent("tripmate:open-account", {
+                    detail: { mode: "trips", tripId: savedTripId },
+                  }),
+                )
+              }
+            >
               Mở chuyến đi #{savedTripId} <Icon name="forward" size={16} />
-            </Link>
+            </button>
           ) : (
             <button
               type="button"
@@ -1250,13 +1260,20 @@ export function TripPlannerWizard() {
                 )}
                 {saved ? (
                   <>
-                    <Link
+                    <button
+                      type="button"
                       className="button secondary"
-                      href={`/trips/${saved}`}
-                      onClick={() => dialog.current?.close()}
+                      onClick={() => {
+                        dialog.current?.close();
+                        window.dispatchEvent(
+                          new CustomEvent("tripmate:open-account", {
+                            detail: { mode: "trips", tripId: saved },
+                          }),
+                        );
+                      }}
                     >
                       Quản lý chuyến đi
-                    </Link>
+                    </button>
                     <button
                       type="button"
                       className="button primary"

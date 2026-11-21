@@ -118,7 +118,7 @@ export function ServiceReviewsSection({
   favoriteSync?: { isFavorited: boolean; favoriteCount: number } | null;
   onEngagementChange?: (sync: EngagementSummarySync) => void;
 }) {
-  const { user, setUser } = useSession();
+  const { user, setUser, syncFavorite } = useSession();
   const [data, setData] = useState<PlaceEngagementData | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
@@ -217,6 +217,7 @@ export function ServiceReviewsSection({
           }),
         },
       );
+      syncFavorite(placeId, res.isFavorited);
       setData((prev) =>
         prev
           ? {

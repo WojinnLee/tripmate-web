@@ -104,8 +104,22 @@ export function placePriceInfo(
 
 function PlaceImage({ place, service }: { place: PlaceCardItem; service: string }) {
   const [failed, setFailed] = useState(false);
-  const [liked, setLiked] = useState(false);
+  const [savingFav, setSavingFav] = useState(false);
+  const { favoriteIds, toggleFavorite } = useSession();
+  const liked = favoriteIds.has(place.id);
   const badgeText = placeCategoryLabel(place, service);
+
+  async function handleFavClick(e: React.MouseEvent<HTMLButtonElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (savingFav) return;
+    setSavingFav(true);
+    try {
+      await toggleFavorite(place.id);
+    } finally {
+      setSavingFav(false);
+    }
+  }
 
   return (
     <div className="place-image">
@@ -129,13 +143,10 @@ function PlaceImage({ place, service }: { place: PlaceCardItem; service: string 
         <button
           type="button"
           className={`place-fav-btn ${liked ? "is-liked" : ""}`}
-          aria-label={`Lưu yêu thích ${place.name}`}
+          aria-label={liked ? `Bỏ lưu yêu thích ${place.name}` : `Lưu yêu thích ${place.name}`}
           aria-pressed={liked}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setLiked((v) => !v);
-          }}
+          disabled={savingFav}
+          onClick={handleFavClick}
         >
           <Icon name="favorite" size={18} />
         </button>
