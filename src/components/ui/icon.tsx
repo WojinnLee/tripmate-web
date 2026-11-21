@@ -1,113 +1,71 @@
-import {
-  BedDouble,
-  Utensils,
-  MapPin,
-  Compass,
-  Route,
-  CalendarDays,
-  Wallet,
-  Ticket,
-  Heart,
-  Star,
-  Users,
-  MessageCircle,
-  Search,
-  SlidersHorizontal,
-  UserRound,
-  Bell,
-  Settings,
-  Pencil,
-  Trash2,
-  ArrowRight,
-  ArrowUpRight,
-  Check,
-  X,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ImageOff,
-  RefreshCw,
-  Globe2,
-  Clock,
-  Plus,
-  Minus,
-  Sparkles,
-  Phone,
-  Globe,
-  CheckCircle2,
-  Info,
-  Images,
-  Maximize2,
-  ShieldCheck,
-  QrCode,
-  Map,
-  LayoutGrid,
-} from "lucide-react";
-
-/** Functional UI icons only. Brand and partner marks remain separate. */
+/** Functional UI icons powered by Font Awesome 6 Free CDN. */
 export const iconMap = {
-  ai: Sparkles,
-  hotel: BedDouble,
-  restaurant: Utensils,
-  place: MapPin,
-  explore: Compass,
-  itinerary: Route,
-  date: CalendarDays,
-  budget: Wallet,
-  booking: Ticket,
-  favorite: Heart,
-  star: Star,
-  members: Users,
-  chat: MessageCircle,
-  search: Search,
-  filter: SlidersHorizontal,
-  account: UserRound,
-  notification: Bell,
-  settings: Settings,
-  edit: Pencil,
-  delete: Trash2,
-  forward: ArrowRight,
-  external: ArrowUpRight,
-  done: Check,
-  close: X,
-  expand: ChevronDown,
-  previous: ChevronLeft,
-  next: ChevronRight,
-  missingImage: ImageOff,
-  retry: RefreshCw,
-  language: Globe2,
-  time: Clock,
-  plus: Plus,
-  minus: Minus,
-  phone: Phone,
-  globe: Globe,
-  verified: CheckCircle2,
-  info: Info,
-  gallery: Images,
-  expandImage: Maximize2,
-  shield: ShieldCheck,
-  qr: QrCode,
-  map: Map,
-  albumGrid: LayoutGrid,
+  ai: "fa-solid fa-wand-magic-sparkles",
+  hotel: "fa-solid fa-bed",
+  restaurant: "fa-solid fa-utensils",
+  place: "fa-solid fa-location-dot",
+  explore: "fa-solid fa-compass",
+  itinerary: "fa-solid fa-route",
+  date: "fa-regular fa-calendar-days",
+  budget: "fa-solid fa-wallet",
+  booking: "fa-solid fa-ticket",
+  favorite: "fa-solid fa-heart",
+  star: "fa-solid fa-star",
+  members: "fa-solid fa-users",
+  chat: "fa-regular fa-comment-dots",
+  search: "fa-solid fa-magnifying-glass",
+  filter: "fa-solid fa-sliders",
+  account: "fa-regular fa-user",
+  notification: "fa-regular fa-bell",
+  settings: "fa-solid fa-gear",
+  edit: "fa-solid fa-pen",
+  delete: "fa-regular fa-trash-can",
+  forward: "fa-solid fa-arrow-right",
+  external: "fa-solid fa-arrow-up-right-from-square",
+  done: "fa-solid fa-check",
+  close: "fa-solid fa-xmark",
+  expand: "fa-solid fa-chevron-down",
+  previous: "fa-solid fa-chevron-left",
+  next: "fa-solid fa-chevron-right",
+  missingImage: "fa-regular fa-image",
+  retry: "fa-solid fa-arrows-rotate",
+  language: "fa-solid fa-earth-asia",
+  time: "fa-regular fa-clock",
+  plus: "fa-solid fa-plus",
+  minus: "fa-solid fa-minus",
+  phone: "fa-solid fa-phone",
+  globe: "fa-solid fa-globe",
+  verified: "fa-solid fa-circle-check",
+  info: "fa-solid fa-circle-info",
+  gallery: "fa-regular fa-images",
+  expandImage: "fa-solid fa-up-right-and-down-left-from-center",
+  shield: "fa-solid fa-shield-halved",
+  qr: "fa-solid fa-qrcode",
+  map: "fa-regular fa-map",
+  albumGrid: "fa-solid fa-border-all",
 } as const;
+
 export type IconName = keyof typeof iconMap;
+
 type Props = {
   name: IconName;
   size?: 16 | 18 | 20 | 22 | 24;
   className?: string;
 };
+
 /** Icons accompany text or a labeled button; the parent owns the accessible name. */
 export function Icon({ name, size = 18, className }: Props) {
-  const Glyph = iconMap[name];
+  const faClass = iconMap[name];
   return (
-    <Glyph
+    <i
       data-tripmate-icon={name}
-      size={size}
-      strokeWidth={2}
-      color="currentColor"
       aria-hidden="true"
-      focusable="false"
-      className={className}
+      className={`tm-fa-icon ${faClass}${className ? ` ${className}` : ""}`}
+      style={{
+        fontSize: `${size - 2}px`,
+        width: `${size}px`,
+        height: `${size}px`,
+      }}
     />
   );
 }
