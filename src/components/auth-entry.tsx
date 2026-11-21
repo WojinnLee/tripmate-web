@@ -1,13 +1,26 @@
 "use client";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/ui/icon";
-// Partner mark, preserved separately from functional UI icons.
-import { Apple } from "lucide-react";
 import { api, messageOf, RequestError } from "@/lib/client-api";
 import { useSession, type SessionUser } from "./session-provider";
 
+type OAuthProviderKey = "google" | "apple" | "facebook";
+type ProviderStatusMap = Record<
+  OAuthProviderKey,
+  { configured: boolean; label: string; missingEnv: string[] }
+>;
+
+const SOCIAL_PROVIDERS: ReadonlyArray<{
+  key: OAuthProviderKey;
+  label: "Google" | "Apple" | "Facebook";
+}> = [
+  { key: "google", label: "Google" },
+  { key: "apple", label: "Apple" },
+  { key: "facebook", label: "Facebook" },
+];
+
 export function AuthEntry({ onClose }: { onClose: () => void }) {
-  const { setUser } = useSession();
+  const { setUser, refresh } = useSession();
   const [stage, setStage] = useState<
     "email" | "unregistered" | "login" | "register"
   >("email");
@@ -15,8 +28,162 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
     [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({}),
     [notice, setNotice] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [oauthProviderBusy, setOauthProviderBusy] =
+      useState<OAuthProviderKey | null>(null);
+  const [providerStatuses, setProviderStatuses] =
+    useState<ProviderStatusMap | null>(null);
   const pending = useRef(false);
+  const popupRef = useRef<Window | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<ProviderStatusMap>("/api/auth/oauth/providers", {
+      signal: controller.signal,
+    })
+      .then(setProviderStatuses)
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    function handleMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as {
+        type?: string;
+        success?: boolean;
+        provider?: OAuthProviderKey;
+        message?: string;
+      } | null;
+      if (!data || data.type !== "tripmate:oauth-result") return;
+
+      if (pollTimerRef.current) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      pending.current = false;
+      setBusy(false);
+      setOauthProviderBusy(null);
+
+      if (data.success) {
+        refresh()
+          .then(() => {
+            onClose();
+          })
+          .catch(() => {
+            onClose();
+          });
+      } else {
+        setNotice(
+          data.message || "Đăng nhập không thành công. Vui lòng thử lại.",
+        );
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+      if (pollTimerRef.current) {
+        window.clearInterval(pollTimerRef.current);
+      }
+    };
+  }, [onClose, refresh]);
+
+  async function startOAuth(
+    provider: OAuthProviderKey,
+    label: "Google" | "Apple" | "Facebook",
+  ) {
+    if (pending.current || busy) return;
+    setErrors({});
+    setNotice("");
+
+    if (provider === "apple") {
+      setNotice("Đăng nhập bằng Apple hiện đang phát triển.");
+      return;
+    }
+
+    let currentStatus = providerStatuses?.[provider];
+    if (!currentStatus) {
+      try {
+        const fetched = await api<ProviderStatusMap>(
+          "/api/auth/oauth/providers",
+        );
+        setProviderStatuses(fetched);
+        currentStatus = fetched[provider];
+      } catch {
+        // Fallback if endpoint unreachable
+      }
+    }
+
+    if (currentStatus && !currentStatus.configured) {
+      setNotice(
+        `Đăng nhập bằng ${label} chưa được cấu hình (${currentStatus.missingEnv.join(", ")}). Vui lòng thêm khóa OAuth vào .env.local hoặc tiếp tục với Email.`,
+      );
+      return;
+    }
+
+    const returnTo =
+      typeof window !== "undefined"
+        ? `${window.location.pathname}${window.location.search}`
+        : "/";
+    const authUrl = `/api/auth/oauth/${provider}?mode=popup&returnTo=${encodeURIComponent(returnTo)}`;
+
+    const width = 520;
+    const height = 640;
+    const left = Math.max(
+      0,
+      Math.round(window.screenX + (window.outerWidth - width) / 2),
+    );
+    const top = Math.max(
+      0,
+      Math.round(window.screenY + (window.outerHeight - height) / 2),
+    );
+
+    const popup = window.open(
+      authUrl,
+      `tripmate_oauth_${provider}`,
+      `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`,
+    );
+
+    if (!popup) {
+      // Popup blocked by browser: fall back to full-page redirect
+      window.open(
+        `/api/auth/oauth/${provider}?mode=redirect&returnTo=${encodeURIComponent(returnTo)}`,
+        "_self",
+      );
+      return;
+    }
+
+    popupRef.current = popup;
+    pending.current = true;
+    setBusy(true);
+    setOauthProviderBusy(provider);
+    setNotice(`Đang mở cửa sổ đăng nhập ${label}…`);
+
+    if (pollTimerRef.current) {
+      window.clearInterval(pollTimerRef.current);
+    }
+    pollTimerRef.current = window.setInterval(() => {
+      if (!popupRef.current || popupRef.current.closed) {
+        if (pollTimerRef.current) {
+          window.clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        pending.current = false;
+        setBusy(false);
+        setOauthProviderBusy(null);
+        // Check if session was established before popup closed
+        api<SessionUser>("/api/auth/me")
+          .then((u) => {
+            setUser(u);
+            onClose();
+          })
+          .catch(() => {});
+      }
+    }, 500);
+  }
+
   const ready =
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
     email.trim().length <= 254;
@@ -203,29 +370,37 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
         <span>hoặc</span>
       </div>
       <div className="auth-providers">
-        {["Google", "Apple", "Facebook"].map((provider) => (
+        {SOCIAL_PROVIDERS.map(({ key, label }) => (
           <button
             type="button"
-            key={provider}
-            className={`auth-action auth-${provider.toLowerCase()}`}
+            key={label}
+            className={`auth-action auth-${key}`}
             disabled={busy}
-            onClick={() =>
-              setNotice(
-                `Đăng nhập bằng ${provider} chưa được hỗ trợ. Vui lòng tiếp tục với Email.`,
-              )
-            }
+            onClick={() => startOAuth(key, label)}
           >
-            {provider === "Apple" ? (
-              <Apple size={22} fill="currentColor" aria-hidden="true" />
+            {label === "Apple" ? (
+              <i
+                className="fa-brands fa-apple"
+                style={{ fontSize: "21px", width: "22px", textAlign: "center" }}
+                aria-hidden="true"
+              />
             ) : (
               <span
-                className={`provider-mark ${provider.toLowerCase()}`}
+                className={`provider-mark ${key}`}
                 aria-hidden="true"
               >
-                {provider === "Google" ? "G" : "f"}
+                <i
+                  className={
+                    label === "Google"
+                      ? "fa-brands fa-google"
+                      : "fa-brands fa-facebook-f"
+                  }
+                />
               </span>
             )}
-            Tiếp tục với {provider}
+            {oauthProviderBusy === key
+              ? `Đang kết nối ${label}…`
+              : `Tiếp tục với ${label}`}
           </button>
         ))}
       </div>
