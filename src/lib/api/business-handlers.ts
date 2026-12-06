@@ -1,7 +1,7 @@
 import { endpoint, body } from "./endpoint";
 import { positiveInteger, parsePagination, InvalidInputError } from "./pagination";
 import { successResponse } from "./response";
-import { currentUser, destroySession } from "@/lib/auth/session";
+import { currentUser, destroySession, getClientIp } from "@/lib/auth/session";
 import * as v from "@/lib/validations/business";
 import * as auth from "@/services/auth.service";
 import * as inventory from "@/services/inventory.service";
@@ -23,6 +23,10 @@ export const loginPost = endpoint("public", async r => auth.login(await body(r, 
 export const logoutPost = endpoint("public", async () => destroySession());
 export const meGet = endpoint("user", async () => auth.getProfile());
 export const mePatch = endpoint("user", async (r, _p, actor) => auth.updateProfile(actor, await body(r, v.profileSchema)));
+export const changePasswordPost = endpoint("user", async (r, _p, actor) => auth.changePassword(actor, await body(r, v.changePasswordSchema), getClientIp(r)));
+export const forgotPasswordPost = endpoint("public", async (r) => auth.requestPasswordReset(await body(r, v.forgotPasswordSchema), r, getClientIp(r)));
+export const verifyResetTokenPost = endpoint("public", async (r) => auth.verifyPasswordResetToken((await body(r, v.verifyResetTokenSchema)).token, getClientIp(r)));
+export const resetPasswordPost = endpoint("public", async (r) => auth.resetPassword(await body(r, v.resetPasswordSchema), getClientIp(r)));
 export const hotelAvailabilityGet = endpoint("public", async (r, p) => inventory.hotelAvailability(pathId(p), v.hotelQuery.parse(v.queryObject(r)), Boolean(await currentUser())));
 export const hotelRoomsGet = endpoint("public", async (_r, p) => inventory.hotelRooms(pathId(p)));
 export const roomRatesGet = endpoint("public", async (r, p) => inventory.roomRates(pathId(p), v.hotelQuery.parse(v.queryObject(r))));

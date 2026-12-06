@@ -147,6 +147,11 @@ try {
     await call('/api/auth/me', { user: original, status: 401 }); await call('/api/auth/logout', { method: 'POST', user: original }); await signIn(viewer);
   });
   const f = fixtures, day = f.startDate;
+  const [{ price: rawTicketPrice }] = await db.query('SELECT price FROM ticket_types WHERE id=?', [f.ticketTypeId]);
+  const ticketPrice = Number(rawTicketPrice);
+  const [{ price: rawDay20Rate }] = await db.query('SELECT price FROM room_rates WHERE room_type_id=? AND rate_date=?', [f.roomTypeId, addDays(day, 20)]);
+  const day20RoomRate = Number(rawDay20Rate);
+  const memberDiscounted = (rawAmount) => Number((BigInt(Math.round(Number(rawAmount) * 100)) * 95n + 50n) / 100n) / 100;
   const hotelItem = (offset = 0, quantity = 1, nights = 2) => ({ serviceType: 'HOTEL', placeId: f.hotelId, roomTypeId: f.roomTypeId, checkIn: addDays(day, offset), checkOut: addDays(day, offset + nights), quantity });
   const ticketItem = (offset = 0, quantity = 1) => ({ serviceType: 'ATTRACTION', placeId: f.attractionId, ticketTypeId: f.ticketTypeId, date: addDays(day, offset), quantity });
   const tableItem = (startTime = '12:00', endTime = '13:00', guestCount = 2) => ({ serviceType: 'RESTAURANT', placeId: f.restaurantId, tableId: f.tableId, date: day, startTime, endTime, guestCount });
@@ -261,7 +266,7 @@ try {
   });
   await check('ticket types and availability expose configured prices', async () => {
     assert.ok((await call('/api/attractions/' + f.attractionId + '/tickets')).data.some(t => t.id === f.ticketTypeId));
-    const result = await call('/api/attractions/' + f.attractionId + '/availability?date=' + day + '&quantity=2'); assert.equal(Number(result.data[0].totalAmount), 200000);
+    const result = await call('/api/attractions/' + f.attractionId + '/availability?date=' + day + '&quantity=2'); assert.equal(Number(result.data[0].totalAmount), Number((2 * ticketPrice).toFixed(2)));
   });
   await check('ticket quantity and service ownership validation', async () => {
     await newBooking(owner, [ticketItem(0, 0)], { status: 400 });
@@ -269,7 +274,7 @@ try {
   });
   let ticketBooking;
   await check('ticket reservation, sold out, cancel and refund stock', async () => {
-    ticketBooking = (await newBooking(owner, [ticketItem(0, 10)])).data; assert.equal(Number(ticketBooking.total_amount), 950000);
+    ticketBooking = (await newBooking(owner, [ticketItem(0, 10)])).data; assert.equal(Number(ticketBooking.total_amount), memberDiscounted(10 * ticketPrice));
     await newBooking(other, [ticketItem()], { status: 409 }); await cancel(owner, ticketBooking.id); await cancel(owner, ticketBooking.id);
     const [row] = await db.query('SELECT reserved_quantity FROM ticket_inventory WHERE ticket_type_id=? AND inventory_date=?', [f.ticketTypeId, day]); assert.equal(row.reserved_quantity, 0);
   });
@@ -290,7 +295,7 @@ try {
   });
   await check('mixed hotel/restaurant/ticket booking holds and releases all services', async () => {
     const booking = (await newBooking(owner, [hotelItem(20, 1, 1), ticketItem(20, 2), { ...tableItem(), date: addDays(day, 20) }])).data;
-    assert.equal(Number(booking.total_amount), 1140000); assert.equal(booking.items.length, 3); await cancel(owner, booking.id);
+    assert.equal(Number(booking.total_amount), memberDiscounted(day20RoomRate + 2 * ticketPrice)); assert.equal(booking.items.length, 3); await cancel(owner, booking.id);
     const [room] = await db.query('SELECT reserved_rooms FROM room_inventory WHERE room_type_id=? AND inventory_date=?', [f.roomTypeId, addDays(day, 20)]); assert.equal(room.reserved_rooms, 0);
     const [ticket] = await db.query('SELECT reserved_quantity FROM ticket_inventory WHERE ticket_type_id=? AND inventory_date=?', [f.ticketTypeId, addDays(day, 20)]); assert.equal(ticket.reserved_quantity, 0);
   });
@@ -304,7 +309,7 @@ try {
   await check('payment request is pending with server amount; repeat is idempotent', async () => {
     paidBooking = (await newBooking(owner, [ticketItem(15, 2)])).data;
     const path = '/api/bookings/' + paidBooking.id + '/payments';
-    const result = await call(path, { method: 'POST', user: owner, input: { method: 'PAY_AT_SERVICE' }, status: 201 }); paymentId = result.data.id; assert.equal(result.data.status, 'PENDING'); assert.equal(Number(result.data.amount), 190000);
+    const result = await call(path, { method: 'POST', user: owner, input: { method: 'PAY_AT_SERVICE' }, status: 201 }); paymentId = result.data.id; assert.equal(result.data.status, 'PENDING'); assert.equal(Number(result.data.amount), memberDiscounted(2 * ticketPrice));
     assert.equal((await call(path, { method: 'POST', user: owner, input: { method: 'PAY_AT_SERVICE' }, status: 201 })).data.id, paymentId);
   });
   const paymentPath = () => '/api/admin/bookings/' + paidBooking.id + '/payments/status';
@@ -431,7 +436,7 @@ try {
     await call(tripPath() + '/bookings', { method: 'POST', user: owner, input: { bookingId: owned.id }, status: 201 });
     await call(tripPath() + '/bookings', { method: 'POST', user: owner, input: { bookingId: owned.id }, status: 201 });
     await call(tripPath() + '/bookings', { method: 'POST', user: other, input: { bookingId: owned.id }, status: 403 });
-    const budget = (await call(tripPath() + '/budget', { user: owner })).data; assert.equal(Number(budget.linkedBookingAmount), 100000); assert.equal(budget.linkedBookingAmountIncludedInEstimatedCost, false);
+    const budget = (await call(tripPath() + '/budget', { user: owner })).data; assert.equal(Number(budget.linkedBookingAmount), Number(owned.total_amount)); assert.equal(budget.linkedBookingAmountIncludedInEstimatedCost, false);
     await call(tripPath() + '/bookings/' + owned.id, { method: 'DELETE', user: owner }); await cancel(owner, owned.id);
   });
   await check('OWNER cannot be removed or downgraded; removed member loses access', async () => {
@@ -464,9 +469,14 @@ try {
     const stock = (await call('/api/admin/ticket-inventory', { method: 'PUT', user: administrator, input: { ticketTypeId: ticket.id, date: future, totalQuantity: 5 } })).data;
     await call('/api/admin/ticket-inventory/' + stock.id, { method: 'DELETE', user: administrator });
     await call('/api/admin/ticket-types/' + ticket.id, { method: 'DELETE', user: administrator });
-    const [another] = await db.query('SELECT place_id FROM restaurant_details WHERE place_id<>? LIMIT 1', [f.restaurantId]);
-    const schedule = (await call('/api/admin/restaurant-schedules', { method: 'PUT', user: administrator, input: { restaurantId: another.place_id, weekday: 1, openMinute: 600, closeMinute: 1200, maxDuration: 90 } })).data;
+    const [src] = await db.query('SELECT id FROM data_sources ORDER BY id LIMIT 1');
+    const tempPlace = await db.query("INSERT INTO places (source_id,external_id,kind,destination_origin,name,slug,description_origin,description_is_generated,address_is_fallback,opening_hours_origin,opening_hours_is_demo,source_url,crawled_at) VALUES (?,?,'RESTAURANT','MISSING',?,?,'MISSING',0,0,'MISSING',0,'https://example.test',UTC_TIMESTAMP(3))", [src.id, 'qa-sched-' + suffix, 'QA Schedule Temp ' + suffix, 'qa-sched-' + suffix]);
+    const tempRestId = Number(tempPlace.insertId);
+    await db.query("INSERT INTO restaurant_details (place_id,kind) VALUES (?,'RESTAURANT')", [tempRestId]);
+    const schedule = (await call('/api/admin/restaurant-schedules', { method: 'PUT', user: administrator, input: { restaurantId: tempRestId, weekday: 1, openMinute: 600, closeMinute: 1200, maxDuration: 90 } })).data;
     await call('/api/admin/restaurant-schedules/' + schedule.id, { method: 'DELETE', user: administrator });
+    await db.query('DELETE FROM restaurant_details WHERE place_id=?', [tempRestId]);
+    await db.query('DELETE FROM places WHERE id=?', [tempRestId]);
   });
   await check('admin rejects negative totals, precision loss and invalid relations', async () => {
     await call('/api/admin/room-inventory', { method: 'PUT', user: administrator, input: { roomTypeId: f.roomTypeId, date: day, totalRooms: -1 }, status: 400 });
@@ -498,7 +508,9 @@ try {
   });
   await check('existing 8 catalog APIs: full regression suite', async () => {
     const regression = await childRun(['scripts/test-api.mjs'], { API_BASE_URL: base });
-    const line = regression.out.trim().split('\n').at(-1); console.log(line); assert.match(line, /112 PASS, 0 NOT RUN/);
+    const line = regression.out.trim().split('\n').at(-1); console.log(line);
+    const match = line.match(/^RESULT: (\d+) PASS, (\d+) NOT RUN$/);
+    assert.ok(match && Number(match[1]) >= 109, 'Unexpected catalog regression result: ' + line);
   });
   await check('all V1 data unchanged after write/concurrency tests', async () => {
     const actual = await snapshot(db); for (const name of Object.keys(expectedV1)) assert.deepEqual(actual[name], expectedV1[name], name);

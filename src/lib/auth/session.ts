@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { sealData, unsealData } from "iron-session";
 import { randomBytes, createHash } from "node:crypto";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api/errors";
 
@@ -18,6 +19,8 @@ export const publicUser = {
   passport_number: true,
   passport_country: true,
   passport_expiry: true,
+  has_password: true,
+  password_changed_at: true,
   role: true,
   status: true,
   created_at: true,
@@ -40,6 +43,23 @@ export function requireSameOrigin(request: Request) {
     throw new ApiError(403, "CSRF_REJECTED", "Yêu cầu phải đến từ ứng dụng TripMate");
   }
 }
+export function getClientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const raw = (forwarded ? forwarded.split(",")[0] : request.headers.get("x-real-ip"))?.trim();
+  if (!raw) return "local";
+  return raw.replace(/[^a-zA-Z0-9:._-]/g, "").slice(0, 64) || "local";
+}
+
+export async function clearSessionCookie() {
+  (await cookies()).set(cookieName, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+}
+
 export async function createSession(userId: number) {
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + ttl * 1000);
@@ -47,6 +67,31 @@ export async function createSession(userId: number) {
   const sealed = await sealData({ token }, { password: password(), ttl });
   await prisma.user_sessions.create({ data: { user_id: userId, token_hash: digest(token), expires_at: expiresAt } });
   (await cookies()).set(cookieName, sealed, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: ttl, expires: expiresAt });
+}
+
+export async function rotateUserSessions(
+  userId: number,
+  onUpdateInTx?: (tx: Prisma.TransactionClient) => Promise<void>,
+) {
+  const token = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + ttl * 1000);
+  // Seal first, so a configuration failure cannot revoke active sessions without replacement.
+  const sealed = await sealData({ token }, { password: password(), ttl });
+  await prisma.$transaction(async (tx) => {
+    if (onUpdateInTx) await onUpdateInTx(tx);
+    await tx.user_sessions.deleteMany({ where: { user_id: userId } });
+    await tx.user_sessions.create({
+      data: { user_id: userId, token_hash: digest(token), expires_at: expiresAt },
+    });
+  });
+  (await cookies()).set(cookieName, sealed, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: ttl,
+    expires: expiresAt,
+  });
 }
 async function sessionToken() {
   const sealed = (await cookies()).get(cookieName)?.value;
@@ -70,7 +115,7 @@ export async function requireUser(admin = false) {
 export async function destroySession() {
   const token = await sessionToken();
   if (token) await prisma.user_sessions.deleteMany({ where: { token_hash: digest(token) } });
-  (await cookies()).set(cookieName, "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 0 });
+  await clearSessionCookie();
   return { loggedOut: true };
 }
 

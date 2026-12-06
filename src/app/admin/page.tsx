@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import Link from "next/link";
 import { currentUser } from "@/lib/auth/session";
 import { AdminConsole } from "@/components/admin/admin-console";
+import { CatLoader } from "@/components/ui/cat-loader";
 
 async function AdminGate() {
   await connection();
@@ -41,8 +42,7 @@ export default function AdminPage() {
     <Suspense
       fallback={
         <main id="main-content" className="container booking-page">
-          <h1>Quản trị vận hành TripMate</h1>
-          <p role="status">Đang kiểm tra quyền quản trị…</p>
+          <CatLoader fullPage label="Đang kiểm tra quyền quản trị…" />
         </main>
       }
     >

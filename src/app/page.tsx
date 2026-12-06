@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
 import { Catalog } from "@/components/catalog";
 const destinations = [
   {
@@ -57,8 +58,8 @@ export default function Home() {
       </section>
       <Suspense
         fallback={
-          <div className="container search-loading" role="status">
-            Đang chuẩn bị tìm kiếm…
+          <div className="container search-loading">
+            <CatLoader label="Đang chuẩn bị tìm kiếm…" />
           </div>
         }
       >

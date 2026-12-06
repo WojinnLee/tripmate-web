@@ -686,6 +686,7 @@ export async function loginOrRegisterOAuthUser(profile: OAuthProfile) {
       email: profile.email,
       full_name: profile.fullName || "Thành viên TripMate",
       password_hash,
+      has_password: false,
       avatar_url: profile.avatarUrl,
       oauth_accounts: {
         create: {
@@ -702,6 +703,24 @@ export async function loginOrRegisterOAuthUser(profile: OAuthProfile) {
   return created;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 export function renderOAuthCallbackHtml(options: {
   success: boolean;
   provider: OAuthProvider;
@@ -710,7 +729,7 @@ export function renderOAuthCallbackHtml(options: {
   returnTo: string;
   appOrigin: string;
 }): Response {
-  const payload = JSON.stringify({
+  const payload = safeJsonForScript({
     type: "tripmate:oauth-result",
     success: options.success,
     provider: options.provider,
@@ -724,8 +743,9 @@ export function renderOAuthCallbackHtml(options: {
     redirectTarget.searchParams.set("oauth_login", options.provider);
   }
 
-  const safeRedirectUrl = JSON.stringify(redirectTarget.toString());
-  const safeOrigin = JSON.stringify(options.appOrigin);
+  const safeRedirectHref = escapeHtml(redirectTarget.toString());
+  const safeRedirectUrl = safeJsonForScript(redirectTarget.toString());
+  const safeOrigin = safeJsonForScript(options.appOrigin);
   const title = options.success ? "Đăng nhập thành công" : "Đăng nhập không thành công";
   const subtitle = options.success
     ? `Đã xác thực với ${PROVIDER_LABELS[options.provider]}. Đang chuyển về TripMate…`
@@ -736,7 +756,7 @@ export function renderOAuthCallbackHtml(options: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${title} — TripMate</title>
+  <title>${escapeHtml(title)} — TripMate</title>
   <style>
     body {
       margin: 0;
@@ -783,9 +803,9 @@ export function renderOAuthCallbackHtml(options: {
 </head>
 <body>
   <div class="card">
-    <h1>${title}</h1>
-    <p>${subtitle.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>
-    <a id="fallback-link" href=${safeRedirectUrl}>Quay lại TripMate</a>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(subtitle)}</p>
+    <a id="fallback-link" href="${safeRedirectHref}">Quay lại TripMate</a>
   </div>
   <script>
     (function () {

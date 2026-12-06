@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, messageOf } from "@/lib/client-api";
+import { api, clearApiCache, messageOf, peekApi } from "@/lib/client-api";
 import { bookingMoney, bookingStatuses, paymentStatuses } from "@/lib/booking-display";
 import { Icon, type IconName } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 import { AdminPlacesPanel, type AdminPlaceRow } from "./admin-places";
 import { AdminHotelResources, AdminRestaurantResources, AdminAttractionResources } from "./admin-resources";
 import { AdminBookingsPanel, AdminUsersPanel } from "./admin-bookings";
@@ -67,8 +69,13 @@ export function AdminConsole() {
   const [restaurantId, setRestaurantId] = useState<number | null>(null);
   const [attractionId, setAttractionId] = useState<number | null>(null);
 
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [dashLoading, setDashLoading] = useState(true);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(
+    () => peekApi<DashboardData>("/api/admin/dashboard") ?? null,
+  );
+  const [dashLoading, setDashLoading] = useState(
+    () => peekApi<DashboardData>("/api/admin/dashboard") === undefined,
+  );
+  const showDashLoading = useMinLoading(dashLoading);
   const [dashError, setDashError] = useState("");
   const [dashReload, setDashReload] = useState(0);
 
@@ -156,6 +163,7 @@ export function AdminConsole() {
               type="button"
               className="button secondary"
               onClick={() => {
+                clearApiCache();
                 setDashLoading(true);
                 setDashReload((n) => n + 1);
               }}
@@ -168,9 +176,9 @@ export function AdminConsole() {
         {tab === "dashboard" && (
           <section className="admin-section" aria-labelledby="admin-dash-heading">
             <h2 id="admin-dash-heading" className="sr-only">Số liệu tổng quan</h2>
-            {dashLoading ? (
+            {showDashLoading ? (
               <div className="admin-card">
-                <p role="status" className="booking-meta">Đang tải số liệu tổng quan…</p>
+                <CatLoader label="Đang tải số liệu tổng quan…" />
               </div>
             ) : dashError ? (
               <div className="admin-card">

@@ -108,6 +108,10 @@ async function cleanup() {
   if (fixtures.ticketId) { await db.query("DELETE FROM ticket_inventory WHERE ticket_type_id=?", [fixtures.ticketId]); await db.query("DELETE FROM ticket_types WHERE id=?", [fixtures.ticketId]); }
   if (fixtures.tableId) await db.query("DELETE FROM restaurant_tables WHERE id=?", [fixtures.tableId]);
   if (fixtures.scheduleId) await db.query("DELETE FROM restaurant_schedules WHERE id=?", [fixtures.scheduleId]);
+  if (fixtures.createdRestaurantId) {
+    await db.query("DELETE FROM restaurant_details WHERE place_id=?", [fixtures.createdRestaurantId]);
+    await db.query("DELETE FROM places WHERE id=?", [fixtures.createdRestaurantId]);
+  }
 }
 
 try {
@@ -119,8 +123,17 @@ try {
   fixtures.attractionId = Number((await db.query("SELECT place_id FROM attraction_details ORDER BY place_id LIMIT 1"))[0].place_id);
   fixtures.ticketId = Number((await db.query("INSERT INTO ticket_types (attraction_id,name,price,currency,status,updated_at) VALUES (?,?,'234567.89','VND','ACTIVE',UTC_TIMESTAMP(3))", [fixtures.attractionId, "Payment QA " + suffix])).insertId);
   await db.query("INSERT INTO ticket_inventory (ticket_type_id,inventory_date,total_quantity,reserved_quantity,updated_at) VALUES (?,?,100,0,UTC_TIMESTAMP(3))", [fixtures.ticketId, date]);
-  const restaurant = (await db.query("SELECT r.place_id FROM restaurant_details r LEFT JOIN restaurant_schedules s ON s.restaurant_id=r.place_id WHERE s.id IS NULL ORDER BY r.place_id LIMIT 1"))[0];
-  assert.ok(restaurant, "Test database needs a restaurant without schedules for the isolated zero-payment fixture"); fixtures.restaurantId = Number(restaurant.place_id);
+  let restaurant = (await db.query("SELECT r.place_id FROM restaurant_details r LEFT JOIN restaurant_schedules s ON s.restaurant_id=r.place_id WHERE s.id IS NULL ORDER BY r.place_id LIMIT 1"))[0];
+  if (!restaurant) {
+    const [src] = await db.query("SELECT id FROM data_sources ORDER BY id LIMIT 1");
+    const [dest] = await db.query("SELECT id FROM destinations ORDER BY id LIMIT 1");
+    const inserted = await db.query("INSERT INTO places (source_id,external_id,kind,destination_id,destination_origin,name,slug,description_origin,description_is_generated,address_is_fallback,opening_hours_origin,opening_hours_is_demo,source_url,crawled_at) VALUES (?,?,'RESTAURANT',?,'SOURCE_FIELD',?,?,'MISSING',0,0,'MISSING',0,'https://example.test',UTC_TIMESTAMP(3))", [src.id, "pay-rest-" + suffix, dest?.id ?? null, "Payment QA Restaurant " + suffix, "pay-rest-" + suffix]);
+    const restId = Number(inserted.insertId);
+    await db.query("INSERT INTO restaurant_details (place_id,kind) VALUES (?,'RESTAURANT')", [restId]);
+    fixtures.createdRestaurantId = restId;
+    restaurant = { place_id: restId };
+  }
+  fixtures.restaurantId = Number(restaurant.place_id);
   fixtures.tableId = Number((await db.query("INSERT INTO restaurant_tables (restaurant_id,table_code,capacity,status,updated_at) VALUES (?,?,4,'ACTIVE',UTC_TIMESTAMP(3))", [fixtures.restaurantId, "PAY-" + suffix])).insertId);
   fixtures.scheduleId = Number((await db.query("INSERT INTO restaurant_schedules (restaurant_id,weekday,open_minute,close_minute,max_duration,updated_at) VALUES (?,?,540,1200,120,UTC_TIMESTAMP(3))", [fixtures.restaurantId, new Date(date).getUTCDay()])).insertId);
   server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", String(port)], { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); server.stdout.on("data", value => logs += value); server.stderr.on("data", value => logs += value);

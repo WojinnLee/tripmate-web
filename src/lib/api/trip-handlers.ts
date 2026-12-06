@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createTripSchema } from "@/lib/validations/planner";
+import { currentUser, rateLimit } from "@/lib/auth/session";
 import { body, endpoint } from "./endpoint";
 import { pathId, pageInput, pageResponse } from "./business-handlers";
 import * as v from "@/lib/validations/business";
@@ -24,3 +25,24 @@ export const budgetGet = endpoint("user", async (_r, p, a) => trip.tripBudget(a,
 const linkSchema = z.strictObject({ bookingId: v.id });
 export const bookingLinkPost = endpoint("user", async (r, p, a) => trip.linkBooking(a, pathId(p), (await body(r, linkSchema)).bookingId), 201);
 export const bookingLinkDelete = endpoint("user", async (_r, p, a) => trip.linkBooking(a, pathId(p), pathId(p, "bookingId"), true));
+
+function clientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim().slice(0, 64) || "unknown";
+  return request.headers.get("x-real-ip")?.trim().slice(0, 64) || "unknown";
+}
+
+function aiRateLimitPerMinute(): number {
+  const raw = Number(process.env.AI_RATE_LIMIT_PER_MINUTE);
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 30;
+}
+
+export async function enforceAiRateLimit(
+  scope: string,
+  request: Request,
+): Promise<number | null> {
+  const user = await currentUser().catch(() => null);
+  const identity = user ? `user:${user.id}` : `ip:${clientIp(request)}`;
+  await rateLimit(scope, identity, aiRateLimitPerMinute(), 60);
+  return user?.id ?? null;
+}

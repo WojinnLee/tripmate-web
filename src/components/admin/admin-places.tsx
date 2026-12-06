@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, apiPage, messageOf } from "@/lib/client-api";
+import { api, apiPage, messageOf, peekApiPage } from "@/lib/client-api";
 import { bookingMoney } from "@/lib/booking-display";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 
 type PlaceKind = "HOTEL" | "RESTAURANT" | "ATTRACTION";
 type Meta = {
@@ -117,10 +119,12 @@ export function AdminPlacesPanel({
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
-  const [rows, setRows] = useState<AdminPlaceRow[]>([]);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const initialList = peekApiPage<AdminPlaceRow>("/api/admin/places?page=1&limit=10");
+  const [rows, setRows] = useState<AdminPlaceRow[]>(initialList?.data ?? []);
+  const [totalPages, setTotalPages] = useState(initialList?.pagination.totalPages ?? 1);
+  const [total, setTotal] = useState(initialList?.pagination.total ?? 0);
+  const [loading, setLoading] = useState(!initialList);
+  const showLoading = useMinLoading(loading);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -426,8 +430,8 @@ export function AdminPlacesPanel({
         </button>
       </form>
 
-      {loading ? (
-        <p role="status">Đang tải danh sách địa điểm…</p>
+      {showLoading ? (
+        <CatLoader label="Đang tải danh sách địa điểm…" />
       ) : !rows.length ? (
         <p>Không có địa điểm phù hợp.</p>
       ) : (

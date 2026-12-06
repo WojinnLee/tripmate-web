@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Inter } from "next/font/google";
 import { SiteHeader, SiteFooter } from "@/components/site-shell";
 import "./globals.css";
 import { SessionProvider } from "@/components/session-provider";
+import { RouteScrollReset } from "@/components/ui/min-loading";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -27,6 +29,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body>
         <SessionProvider>
+          <Suspense fallback={null}>
+            <RouteScrollReset />
+          </Suspense>
           <SiteHeader />
           {children}
           <SiteFooter />

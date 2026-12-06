@@ -1,5 +1,8 @@
 import { z } from "zod";
+import type { GeminiFailureReason } from "@/lib/ai/gemini";
 import { date, id, money, time, tripSchema } from "./business";
+
+export type { GeminiFailureReason };
 
 export const suggestionSchema = z.strictObject({
   destinationId: id,
@@ -67,14 +70,94 @@ export type SuggestionPlaceMeta = {
 };
 export type Suggestion = {
   source: SuggestionSource;
+  model?: string | null;
+  fallbackReason?: GeminiFailureReason | null;
+  fallbackMessage?: string | null;
   aiSummary: string;
   destination: { id: number; name: string };
   days: { date: string; items: SuggestionItem[] }[];
   warnings: string[];
   totalKnownCost: string;
   missingPrices: number;
+  overBudget?: boolean;
   placeMeta?: Record<number, SuggestionPlaceMeta>;
 };
+
+export const geminiSuggestionOutputSchema = z.object({
+  aiSummary: z.string().trim().min(1).max(1500),
+  days: z
+    .array(
+      z.object({
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        items: z
+          .array(
+            z.object({
+              placeId: z.coerce.number().int().positive(),
+              title: z.string().trim().min(1).max(200),
+              startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+              endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+              note: z.string().trim().max(1200).optional().default(""),
+            }),
+          )
+          .max(10),
+      }),
+    )
+    .min(1)
+    .max(14),
+});
+
+export const geminiChatOutputSchema = z.object({
+  reply: z.string().trim().min(1).max(2000),
+  needsClarification: z.boolean().optional().default(false),
+  memory: z
+    .object({
+      destinationName: z.string().trim().max(100).nullable().optional(),
+      destinationId: z.number().int().positive().nullable().optional(),
+      days: z.number().int().min(1).max(14).nullable().optional(),
+      companions: z.string().trim().max(80).nullable().optional(),
+      budgetVnd: z.number().min(0).max(999999999999).nullable().optional(),
+      preferences: z.array(z.string().trim().max(100)).max(12).optional(),
+      dislikes: z.array(z.string().trim().max(100)).max(12).optional(),
+    })
+    .optional(),
+  itinerary: z
+    .object({
+      destinationName: z.string().trim().max(100).optional(),
+      companions: z.string().trim().max(80).optional(),
+      userBudgetVnd: z.number().min(0).max(999999999999).nullable().optional(),
+      summaryText: z.string().trim().max(1500).optional(),
+      days: z
+        .array(
+          z.object({
+            dayNumber: z.number().int().min(1).max(14).optional(),
+            label: z.string().trim().max(50).optional(),
+            activities: z
+              .array(
+                z.object({
+                  period: z.enum(["Sáng", "Chiều", "Tối"]).optional().default("Sáng"),
+                  startTime: z.string().trim().max(10),
+                  endTime: z.string().trim().max(10),
+                  title: z.string().trim().min(1).max(200),
+                  note: z.string().trim().max(1500).optional().default(""),
+                  tags: z.array(z.string().trim().max(50)).max(4).optional().default([]),
+                  estimatedCostVnd: z.coerce
+                    .number()
+                    .min(0)
+                    .max(999999999999)
+                    .optional()
+                    .default(0),
+                  placeId: z.coerce.number().int().nullable().optional().default(null),
+                }),
+              )
+              .max(8),
+          }),
+        )
+        .min(1)
+        .max(14),
+    })
+    .nullable()
+    .optional(),
+});
 
 export const chatMemorySchema = z.strictObject({
   destinationName: z.string().trim().max(100).nullable().optional(),
@@ -141,6 +224,9 @@ export type ChatItinerary = {
 
 export type ChatPlannerResponse = {
   source: SuggestionSource;
+  model?: string | null;
+  fallbackReason?: GeminiFailureReason | null;
+  fallbackMessage?: string | null;
   reply: string;
   memory: ChatMemory;
   needsClarification: boolean;

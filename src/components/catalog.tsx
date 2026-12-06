@@ -1,6 +1,8 @@
 "use client";
 import { todayVN } from "@/lib/client-api";
 import { Availability, useAvailability } from "./availability";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
@@ -28,10 +30,20 @@ const services = [
   { id: "restaurants", label: "Nhà hàng", icon: "restaurant" },
   { id: "attractions", label: "Điểm tham quan", icon: "place" },
 ] as const;
+const SORT_OPTIONS = [
+  { value: "recommended", label: "Đề xuất" },
+  { value: "price_asc", label: "Giá thấp đến cao" },
+  { value: "price_desc", label: "Giá cao đến thấp" },
+  { value: "rating_desc", label: "Đánh giá cao nhất" },
+  { value: "name_asc", label: "Tên A–Z" },
+  { value: "newest", label: "Mới nhất" },
+] as const;
 type Result = {
   data: PlaceCardItem[];
   pagination: { total: number; totalPages: number; page: number };
 };
+const CATALOG_TTL_MS = 30_000;
+const catalogCache = new Map<string, { result: Result; freshUntil: number }>();
 function paginationItems(current: number, total: number): (number | "ellipsis")[] {
   if (total <= 7) {
     return Array.from({ length: total }, (_, i) => i + 1);
@@ -54,12 +66,14 @@ function SearchForm({
   service,
   initialRegion,
   initialStars,
+  initialSort,
   draft,
   onDraft,
 }: {
   service: string;
   initialRegion: string;
   initialStars: string;
+  initialSort: string;
   draft: Record<string, string>;
   onDraft: (value: Record<string, string>) => void;
 }) {
@@ -116,6 +130,7 @@ function SearchForm({
       "region",
       "search",
       "stars",
+      "sort",
       "startDate",
       "endDate",
       "rooms",
@@ -182,6 +197,7 @@ function SearchForm({
     >
       <input type="hidden" name="service" value={service} />
       {initialStars && <input type="hidden" name="stars" value={initialStars} />}
+      {initialSort && <input type="hidden" name="sort" value={initialSort} />}
 
       <div className="search-bar" data-service={service}>
         <DestinationChoice
@@ -311,6 +327,7 @@ function SearchForm({
 }
 export function Catalog({ children }: { children: ReactNode }) {
   const { user } = useSession();
+  const router = useRouter();
   const params = useSearchParams();
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>(
     {},
@@ -319,7 +336,7 @@ export function Catalog({ children }: { children: ReactNode }) {
     services.find((x) => x.id === params.get("service"))?.id ?? "hotels";
   const region = (params.get("region") ?? "").slice(0, 255);
   const draftQuery = new URLSearchParams(params);
-  for (const key of ["service", "page", "submitted"]) draftQuery.delete(key);
+  for (const key of ["service", "page", "submitted", "sort"]) draftQuery.delete(key);
   draftQuery.sort();
   const draftKey = `${service}:${draftQuery}`;
   const search = (params.get("search") ?? "").slice(0, 255);
@@ -327,15 +344,18 @@ export function Catalog({ children }: { children: ReactNode }) {
     service === "hotels" && /^[1-5]$/.test(params.get("stars") ?? "")
       ? params.get("stars")!
       : "";
+  const rawSort = params.get("sort");
+  const validSort = SORT_OPTIONS.some((opt) => opt.value === rawSort) ? rawSort! : "";
+  const sort = validSort || "recommended";
   const rawPage = Number(params.get("page"));
   const page =
     Number.isInteger(rawPage) && rawPage > 0 && rawPage <= 100000 ? rawPage : 1;
-  const query = new URLSearchParams({ limit: "4", page: String(page) });
+  const query = new URLSearchParams({ limit: "4", page: String(page), sort });
   if (region) query.set("region", region);
   if (search) query.set("search", search);
   if (stars) query.set("stars", stars);
   const showResults = Boolean(
-    region || search || stars || params.has("page") || params.has("submitted"),
+    region || search || stars || params.has("page") || params.has("submitted") || params.has("sort"),
   );
   const endpoint = `/api/${service}?${query}`;
   const [state, setState] = useState<{
@@ -345,7 +365,8 @@ export function Catalog({ children }: { children: ReactNode }) {
   }>({ endpoint: "" });
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!showResults) return;
+    const hit = catalogCache.get(endpoint);
+    if (!showResults || (hit && Date.now() < hit.freshUntil)) return;
     const controller = new AbortController();
     async function load() {
       try {
@@ -353,9 +374,18 @@ export function Catalog({ children }: { children: ReactNode }) {
         const body = await response.json();
         if (!response.ok || !body.success)
           throw new Error("Không thể tải danh mục. Vui lòng thử lại.");
+        if (!catalogCache.has(endpoint) && catalogCache.size >= 50) {
+          const oldest = catalogCache.keys().next().value;
+          if (oldest !== undefined) catalogCache.delete(oldest);
+        }
+        catalogCache.delete(endpoint);
+        catalogCache.set(endpoint, {
+          result: body,
+          freshUntil: Date.now() + CATALOG_TTL_MS,
+        });
         setState({ endpoint, result: body });
       } catch {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && !catalogCache.has(endpoint))
           setState({
             endpoint,
             error:
@@ -366,9 +396,16 @@ export function Catalog({ children }: { children: ReactNode }) {
     void load();
     return () => controller.abort();
   }, [endpoint, retry, showResults]);
-  const current = state.endpoint === endpoint ? state : null;
+  const cachedEntry = catalogCache.get(endpoint);
+  const current =
+    state.endpoint === endpoint
+      ? state
+      : cachedEntry
+        ? { endpoint, result: cachedEntry.result }
+        : null;
   const result = current?.result;
-  const loading = !current;
+  const rawLoading = !current;
+  const loading = useMinLoading(showResults && rawLoading);
   const availabilityQuery = new URLSearchParams();
   if (params.get("startDate")) {
     if (service === "hotels" && params.get("endDate")) {
@@ -428,6 +465,7 @@ export function Catalog({ children }: { children: ReactNode }) {
           service={service}
           initialRegion={region}
           initialStars={stars}
+          initialSort={validSort}
           draft={drafts[draftKey] ?? {}}
           onDraft={(value) =>
             setDrafts((previous) => ({ ...previous, [draftKey]: value }))
@@ -438,7 +476,7 @@ export function Catalog({ children }: { children: ReactNode }) {
           {["Huế", "Đà Nẵng", "Đà Lạt"].map((city) => (
             <Link
               key={city}
-              href={`/?service=${service}&region=${encodeURIComponent(city)}#catalog`}
+              href={`/?service=${service}&region=${encodeURIComponent(city)}${validSort ? `&sort=${validSort}` : ""}#catalog`}
             >
               {city}
             </Link>
@@ -493,23 +531,43 @@ export function Catalog({ children }: { children: ReactNode }) {
                 tiếp theo của bạn.
               </p>
             </div>
-            <span className="result-count" role="status">
-              {loading
-                ? "Đang tìm địa điểm…"
-                : result
-                  ? `${result.pagination.total.toLocaleString("vi-VN")} địa điểm${stars ? ` · ${stars} sao` : ""}`
-                  : "Danh mục tạm gián đoạn"}
-            </span>
+            <div className="catalog-heading-controls">
+              <div className="catalog-sort-control">
+                <label htmlFor="catalog-sort">Sắp xếp theo</label>
+                <select
+                  id="catalog-sort"
+                  name="sort"
+                  value={sort}
+                  disabled={loading}
+                  onChange={(e) => {
+                    const nextSort = e.target.value;
+                    const nextParams = new URLSearchParams(params);
+                    nextParams.set("service", service);
+                    nextParams.set("sort", nextSort);
+                    nextParams.set("page", "1");
+                    router.push(`/?${nextParams}#catalog`, { scroll: false });
+                  }}
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="result-count" role="status">
+                {loading
+                  ? "Đang tìm địa điểm…"
+                  : result
+                    ? `${result.pagination.total.toLocaleString("vi-VN")} địa điểm${stars ? ` · ${stars} sao` : ""}`
+                    : "Danh mục tạm gián đoạn"}
+              </span>
+            </div>
           </div>
           {loading ? (
-            <div className="place-grid" aria-hidden="true">
-              {[0, 1, 2, 3].map((n) => (
-                <div className="skeleton-card" key={n}>
-                  <div />
-                  <span />
-                  <span />
-                </div>
-              ))}
+            <div className="tm-catalog-loading">
+              <CatLoader label="Đang tìm địa điểm phù hợp…" />
+              <span className="skeleton-card sr-only" aria-hidden="true" />
             </div>
           ) : current?.error ? (
             <div className="empty-state" role="alert">
@@ -519,6 +577,7 @@ export function Catalog({ children }: { children: ReactNode }) {
               <button
                 className="button secondary"
                 onClick={() => {
+                  catalogCache.delete(endpoint);
                   setState({ endpoint: "" });
                   setRetry((n) => n + 1);
                 }}

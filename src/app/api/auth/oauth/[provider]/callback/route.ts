@@ -53,9 +53,10 @@ async function handleOAuthCallback(
         params.error === "access_denied" ||
         params.error === "user_cancelled_authorize" ||
         params.error === "user_cancelled_login";
+      const cleanErrorDescription = params.errorDescription?.trim().slice(0, 200);
       const msg = cancelled
         ? `Bạn đã hủy đăng nhập bằng ${PROVIDER_LABELS[provider]}.`
-        : params.errorDescription || `Đăng nhập bằng ${PROVIDER_LABELS[provider]} không thành công (${params.error}).`;
+        : cleanErrorDescription || `Đăng nhập bằng ${PROVIDER_LABELS[provider]} không thành công (${params.error}).`;
       return renderOAuthCallbackHtml({
         success: false,
         provider,

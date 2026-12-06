@@ -1958,6 +1958,44 @@
   color: #b91c1c;
 }
 
+/* Compact, overflow-safe TripRouteMap integration inside the account modal */
+.pop-trip-map-wrap {
+  min-width: 0;
+  width: 100%;
+}
+
+.pop-trip-map-wrap .trip-map-section {
+  padding: 16px 18px;
+  gap: 12px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.pop-trip-map-wrap .booking-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pop-trip-map-wrap .booking-row-top h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.pop-trip-map-wrap .trip-map-canvas {
+  height: 230px;
+}
+
+.pop-trip-map-wrap .trip-map-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pop-trip-map-wrap .trip-map-embed-frame iframe {
+  height: 240px;
+}
+
 @media (max-width: 720px) {
   .pop-detail-grid,
   .pop-form-grid {
@@ -2007,5 +2045,168 @@
   .pop-fav-media {
     aspect-ratio: 16 / 9;
     min-height: 0;
+  }
+
+  .pop-trip-map-wrap .trip-map-section {
+    padding: 12px;
+  }
+
+  .pop-trip-map-wrap .trip-map-canvas {
+    height: 195px;
+  }
+
+  .pop-trip-map-wrap .trip-map-kpis {
+    grid-template-columns: 1fr;
+  }
+
+  .pop-trip-map-wrap .trip-map-active-card {
+    padding: 12px;
+  }
+}
+
+/* ============================================================================
+   Account Security & Change Password View
+   ============================================================================ */
+
+.sec-sheet {
+  display: grid;
+  gap: 20px;
+}
+
+.sec-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sec-overview-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid #e7e7e7;
+  background: #f8fafc;
+}
+
+.sec-overview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sec-overview-label {
+  font-size: 13.5px;
+  color: #595959;
+  font-weight: 500;
+}
+
+.sec-overview-value {
+  font-size: 14px;
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+.sec-provider-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #d7e2f2;
+  background: #ffffff;
+  color: #1e3a5f;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sec-badge.is-primary {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #0057b8;
+}
+
+.sec-oauth-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 10px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1e3a5f;
+}
+
+.sec-oauth-callout h3 {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  color: #0f172a;
+}
+
+.sec-oauth-callout p {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.sec-form {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 12px;
+  border: 1px solid #e7e7e7;
+  background: #ffffff;
+}
+
+.sec-form-head h3 {
+  margin: 0 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  color: #1a1a1a;
+}
+
+.sec-form-head p {
+  margin: 0;
+  font-size: 13.5px;
+  color: #595959;
+  line-height: 1.5;
+}
+
+.sec-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .sec-sheet .pf-header {
+    flex-direction: column;
+    align-items: flex-start;
+    padding-right: 32px;
+  }
+
+  .sec-form {
+    padding: 16px;
+  }
+
+  .sec-form-actions > button {
+    flex: 1 1 auto;
   }
 }

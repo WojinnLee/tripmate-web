@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { InvalidInputError } from "@/lib/api/pagination";
+import { getPasswordPolicyError } from "@/lib/password-policy";
 
 export const id = z.number().int().min(1).max(2147483647);
 export const quantity = z.number().int().min(1).max(1000);
@@ -61,6 +62,43 @@ export const profileSchema = z.strictObject({
 }).refine(v => Object.keys(v).length > 0);
 export const registerSchema = z.strictObject({ email, password: z.string().min(8).max(12), fullName: z.string().trim().min(1).max(120).default("Thành viên TripMate") });
 export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
+export const newPasswordSchema = z.string().superRefine((value, ctx) => {
+  const err = getPasswordPolicyError(value);
+  if (err) ctx.addIssue({ code: "custom", message: err });
+});
+export const changePasswordSchema = z
+  .strictObject({
+    currentPassword: z.string().min(1, "Vui lòng nhập mật khẩu hiện tại").max(128),
+    newPassword: newPasswordSchema,
+    confirmPassword: z.string().min(1, "Vui lòng xác nhận mật khẩu mới").max(128),
+  })
+  .refine((v) => v.newPassword === v.confirmPassword, {
+    message: "Mật khẩu xác nhận không khớp",
+    path: ["confirmPassword"],
+  })
+  .refine((v) => v.newPassword !== v.currentPassword, {
+    message: "Mật khẩu mới không được trùng với mật khẩu hiện tại",
+    path: ["newPassword"],
+  });
+
+export const forgotPasswordSchema = z.strictObject({
+  email,
+});
+
+export const verifyResetTokenSchema = z.strictObject({
+  token: z.string().trim().min(20, "Liên kết không hợp lệ").max(128, "Liên kết không hợp lệ"),
+});
+
+export const resetPasswordSchema = z
+  .strictObject({
+    token: z.string().trim().min(20, "Liên kết không hợp lệ").max(128, "Liên kết không hợp lệ"),
+    newPassword: newPasswordSchema,
+    confirmPassword: z.string().min(1, "Vui lòng xác nhận mật khẩu mới").max(128),
+  })
+  .refine((v) => v.newPassword === v.confirmPassword, {
+    message: "Mật khẩu xác nhận không khớp",
+    path: ["confirmPassword"],
+  });
 export const tripSchema = z.strictObject({ title: text, description: note.nullable().optional(), destinationId: id.nullable().optional(), startDate: date, endDate: date, estimatedBudget: money.default("0"), currency, status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).default("DRAFT") });
 export const tripPatchSchema = tripSchema.partial().extend({ estimatedBudget: money.optional(), currency: z.literal("VND").optional(), status: z.enum(["DRAFT", "PLANNED", "COMPLETED"]).optional() }).refine(v => Object.keys(v).length > 0);
 export const daySchema = z.strictObject({ date, note: note.nullable().optional() });

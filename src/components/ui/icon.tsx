@@ -43,6 +43,12 @@ export const iconMap = {
   qr: "fa-solid fa-qrcode",
   map: "fa-regular fa-map",
   albumGrid: "fa-solid fa-border-all",
+  eye: "fa-regular fa-eye",
+  eyeOff: "fa-regular fa-eye-slash",
+  lock: "fa-solid fa-lock",
+  key: "fa-solid fa-key",
+  mail: "fa-regular fa-envelope",
+  sort: "fa-solid fa-arrow-up-wide-short",
 } as const;
 
 export type IconName = keyof typeof iconMap;

@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { api, RequestError } from "@/lib/client-api";
@@ -26,6 +27,9 @@ export type SessionUser = {
   passportNumber?: string | null;
   passportCountry?: string | null;
   passportExpiry?: string | null;
+  hasPassword?: boolean;
+  passwordChangedAt?: string | null;
+  oauthProviders?: string[];
 };
 const EMPTY_FAVORITES = new Set<number>();
 
@@ -145,13 +149,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         .then(setUser)
         .catch(() => {});
 
-      // Clean up OAuth redirect query params if returning from full-page redirect
+      // Clean up OAuth redirect / openAuth query params if returning from redirect or email link
       const url = new URL(window.location.href);
       const oauthLogin = url.searchParams.get("oauth_login");
       const oauthError = url.searchParams.get("oauth_error");
-      if (oauthLogin || oauthError) {
+      const openAuth = url.searchParams.get("openAuth");
+      if (oauthLogin || oauthError || openAuth) {
         url.searchParams.delete("oauth_login");
         url.searchParams.delete("oauth_error");
+        url.searchParams.delete("openAuth");
         window.history.replaceState({}, "", url.pathname + url.search + url.hash);
         if (oauthError) {
           window.dispatchEvent(
@@ -159,6 +165,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               detail: { notice: oauthError },
             }),
           );
+        } else if (openAuth) {
+          window.dispatchEvent(new CustomEvent("tripmate:open-auth"));
         }
       }
     }, 0);
@@ -178,4 +186,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     </Context.Provider>
   );
 }
-export const useSession = () => useContext(Context);
+const emptySubscribe = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
+
+export function useSession() {
+  const ctx = useContext(Context);
+  const hydrated = useSyncExternalStore(
+    emptySubscribe,
+    getClientHydrated,
+    getServerHydrated,
+  );
+  if (!hydrated) {
+    return {
+      ...ctx,
+      user: null,
+      favoriteIds: EMPTY_FAVORITES,
+    };
+  }
+  return ctx;
+}

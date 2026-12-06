@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, messageOf, RequestError } from "@/lib/client-api";
+import { api, messageOf, peekApi, RequestError } from "@/lib/client-api";
 import { formatTripDate } from "@/lib/trip-display";
 import { useSession } from "./session-provider";
 import { Icon } from "./ui/icon";
+import { CatLoader } from "./ui/cat-loader";
+import { useMinLoading } from "./ui/min-loading";
 
 export type PlaceEngagementData = {
   placeId: number;
@@ -119,7 +121,9 @@ export function ServiceReviewsSection({
   onEngagementChange?: (sync: EngagementSummarySync) => void;
 }) {
   const { user, setUser, syncFavorite } = useSession();
-  const [data, setData] = useState<PlaceEngagementData | null>(null);
+  const [data, setData] = useState<PlaceEngagementData | null>(
+    () => peekApi<PlaceEngagementData>(`/api/places/${placeId}/reviews`) ?? null,
+  );
   const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -148,7 +152,7 @@ export function ServiceReviewsSection({
   }, [onEngagementChange]);
 
   const requestKey = `${placeId}:${user?.id ?? "anon"}:${reloadKey}`;
-  const loading = loadedKey !== requestKey;
+  const loading = useMinLoading(loadedKey !== requestKey && !data);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -528,10 +532,8 @@ export function ServiceReviewsSection({
         </form>
       ) : null}
 
-      {loading && !data ? (
-        <p className="booking-meta" role="status">
-          Đang tải đánh giá dịch vụ…
-        </p>
+      {loading ? (
+        <CatLoader size={64} label="Đang tải đánh giá dịch vụ…" />
       ) : (
         <>
           {/* Rating Summary Grid */}

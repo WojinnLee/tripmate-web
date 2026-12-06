@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
 import { api, messageOf, RequestError } from "@/lib/client-api";
 import { useSession, type SessionUser } from "./session-provider";
@@ -318,6 +319,21 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
               </span>
             </label>
           </>
+        )}
+        {(stage === "login" || stage === "email") && (
+          <div className="auth-forgot-row">
+            <Link
+              href={
+                ready
+                  ? `/forgot-password?email=${encodeURIComponent(email.trim())}`
+                  : "/forgot-password"
+              }
+              className="auth-forgot-link"
+              onClick={onClose}
+            >
+              Quên mật khẩu?
+            </Link>
+          </div>
         )}
         {stage === "unregistered" && (
           <div className="auth-registration-prompt" role="status">

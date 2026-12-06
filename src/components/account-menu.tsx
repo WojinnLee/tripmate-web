@@ -3,8 +3,12 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./account-menu.css";
 import { AuthEntry } from "./auth-entry";
 import { useSession, type SessionUser } from "./session-provider";
-import { api, apiPage, messageOf, RequestError, todayVN } from "@/lib/client-api";
+import { api, apiPage, clearApiCache, messageOf, peekApi, peekApiPage, RequestError, todayVN } from "@/lib/client-api";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
+import { TripRouteMap } from "@/components/trip-route-map";
+import { SecuritySettingsView } from "./account-security";
 import Link from "next/link";
 import {
   type Booking,
@@ -139,11 +143,13 @@ function PersonalInfoView({
   onUpdated,
   onError,
   onNotice,
+  onOpenSecurity,
 }: {
   profile: SessionUser;
   onUpdated: (u: SessionUser) => void;
   onError: (msg: string) => void;
   onNotice: (msg: string) => void;
+  onOpenSecurity?: () => void;
 }) {
   const [editingField, setEditingField] = useState<ProfileFieldKey | null>(null);
   const [busy, setBusy] = useState(false);
@@ -792,6 +798,34 @@ function PersonalInfoView({
             )}
           </div>
         </div>
+
+        {/* 10. Bảo mật & Mật khẩu */}
+        {onOpenSecurity && (
+          <div className="pf-row">
+            <div className="pf-row-label">Bảo mật tài khoản</div>
+            <div className="pf-row-body">
+              <span className="pf-val">
+                {profile.hasPassword === false
+                  ? "Đăng nhập nhanh qua OAuth"
+                  : "Mật khẩu đăng nhập"}
+              </span>
+              <p className="pf-desc">
+                {profile.hasPassword === false
+                  ? "Tài khoản hiện đang dùng xác thực bên thứ ba."
+                  : "Thay đổi mật khẩu định kỳ để bảo vệ tài khoản TripMate của bạn."}
+              </p>
+            </div>
+            <div className="pf-row-action">
+              <button
+                type="button"
+                className="pf-action-link"
+                onClick={onOpenSecurity}
+              >
+                {profile.hasPassword === false ? "Xem bảo mật" : "Đổi mật khẩu"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -924,7 +958,7 @@ function BookingsPopupView({
   const listKey = `${page}:${retry}`;
   const detailKey = `${selectedId ?? ""}:${retry}`;
 
-  const [listState, setListState] = useState<{
+  const [rawListState, setListState] = useState<{
     key: string;
     rows: Booking[];
     total: number;
@@ -932,15 +966,47 @@ function BookingsPopupView({
     error: string;
   }>({ key: "", rows: [], total: 0, totalPages: 1, error: "" });
 
-  const [detailState, setDetailState] = useState<{
+  const [rawDetailState, setDetailState] = useState<{
     key: string;
     booking: Booking | null;
     checkout: Checkout | null;
     error: string;
   }>({ key: "", booking: null, checkout: null, error: "" });
 
-  const listLoading = listState.key !== listKey;
-  const detailLoading = detailState.key !== detailKey;
+  const cachedBookingsPage = peekApiPage<Booking>(`/api/bookings?limit=10&page=${page}`);
+  const listState =
+    rawListState.key === listKey
+      ? rawListState
+      : cachedBookingsPage
+        ? {
+            key: listKey,
+            rows: cachedBookingsPage.data,
+            total: cachedBookingsPage.pagination.total,
+            totalPages: cachedBookingsPage.pagination.totalPages,
+            error: "",
+          }
+        : rawListState;
+
+  const cachedBooking =
+    selectedId !== null ? peekApi<Booking>(`/api/bookings/${selectedId}`) : undefined;
+  const cachedCheckout =
+    selectedId !== null ? peekApi<Checkout>(`/api/bookings/${selectedId}/checkout`) : undefined;
+  const detailState =
+    rawDetailState.key === detailKey
+      ? rawDetailState
+      : cachedBooking
+        ? {
+            key: detailKey,
+            booking: cachedBooking,
+            checkout: cachedCheckout ?? null,
+            error: "",
+          }
+        : rawDetailState;
+
+  const listLoading = useMinLoading(listState.key !== listKey);
+  const detailLoading = useMinLoading(
+    selectedId !== null && detailState.key !== detailKey,
+  );
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -1141,10 +1207,7 @@ function BookingsPopupView({
         )}
 
         {loading ? (
-          <div className="acc-loading-box" role="status">
-            <span className="acc-spinner" aria-hidden="true" />
-            <p>Đang tải chi tiết đơn đặt dịch vụ…</p>
-          </div>
+          <CatLoader label="Đang tải chi tiết đơn đặt dịch vụ…" />
         ) : error || !booking ? (
           <div className="acc-error-state">
             <p role="alert">{error || "Không tìm thấy đơn đặt dịch vụ."}</p>
@@ -1512,10 +1575,7 @@ function BookingsPopupView({
       </header>
 
       {listLoading ? (
-        <div className="acc-loading-box" role="status">
-          <span className="acc-spinner" aria-hidden="true" />
-          <p>Đang tải danh sách đơn đặt dịch vụ…</p>
-        </div>
+        <CatLoader label="Đang tải danh sách đơn đặt dịch vụ…" />
       ) : listState.error ? (
         <div className="acc-error-state">
           <p role="alert">{listState.error}</p>
@@ -1698,7 +1758,7 @@ function TripsPopupView({
   const listKey = `${page}:${retry}`;
   const detailKey = `${selectedId ?? ""}:${retry}`;
 
-  const [listState, setListState] = useState<{
+  const [rawListState, setListState] = useState<{
     key: string;
     rows: TripListItem[];
     total: number;
@@ -1706,15 +1766,47 @@ function TripsPopupView({
     error: string;
   }>({ key: "", rows: [], total: 0, totalPages: 1, error: "" });
 
-  const [detailState, setDetailState] = useState<{
+  const [rawDetailState, setDetailState] = useState<{
     key: string;
     trip: TripDetailData | null;
     budget: TripBudget | null;
     error: string;
   }>({ key: "", trip: null, budget: null, error: "" });
 
-  const listLoading = listState.key !== listKey;
-  const detailLoading = detailState.key !== detailKey;
+  const cachedTripsPage = peekApiPage<TripListItem>(`/api/trips?limit=10&page=${page}`);
+  const listState =
+    rawListState.key === listKey
+      ? rawListState
+      : cachedTripsPage
+        ? {
+            key: listKey,
+            rows: cachedTripsPage.data,
+            total: cachedTripsPage.pagination.total,
+            totalPages: cachedTripsPage.pagination.totalPages,
+            error: "",
+          }
+        : rawListState;
+
+  const cachedTrip =
+    selectedId !== null ? peekApi<TripDetailData>(`/api/trips/${selectedId}`) : undefined;
+  const cachedBudget =
+    selectedId !== null ? peekApi<TripBudget>(`/api/trips/${selectedId}/budget`) : undefined;
+  const detailState =
+    rawDetailState.key === detailKey
+      ? rawDetailState
+      : cachedTrip
+        ? {
+            key: detailKey,
+            trip: cachedTrip,
+            budget: cachedBudget ?? null,
+            error: "",
+          }
+        : rawDetailState;
+
+  const listLoading = useMinLoading(listState.key !== listKey);
+  const detailLoading = useMinLoading(
+    selectedId !== null && detailState.key !== detailKey,
+  );
 
   const [destinations, setDestinations] = useState<DestinationOption[]>([]);
   const [busy, setBusy] = useState(false);
@@ -2155,10 +2247,7 @@ function TripsPopupView({
         )}
 
         {loading ? (
-          <div className="acc-loading-box" role="status">
-            <span className="acc-spinner" aria-hidden="true" />
-            <p>Đang tải chi tiết chuyến đi…</p>
-          </div>
+          <CatLoader label="Đang tải chi tiết chuyến đi…" />
         ) : error || !trip ? (
           <div className="acc-error-state">
             <p role="alert">{error || "Không tìm thấy chuyến đi."}</p>
@@ -2714,6 +2803,14 @@ function TripsPopupView({
               </div>
             )}
 
+            {/* Route Map & Distance Estimates */}
+            <div className="pop-trip-map-wrap">
+              <TripRouteMap
+                days={trip.days}
+                destinationName={trip.destination?.name}
+              />
+            </div>
+
             {/* Linked Bookings inside Trip */}
             {trip.bookings.length > 0 && (
               <section className="pop-section-card">
@@ -2880,10 +2977,7 @@ function TripsPopupView({
       )}
 
       {listLoading ? (
-        <div className="acc-loading-box" role="status">
-          <span className="acc-spinner" aria-hidden="true" />
-          <p>Đang tải danh sách chuyến đi…</p>
-        </div>
+        <CatLoader label="Đang tải danh sách chuyến đi…" />
       ) : listState.error ? (
         <div className="acc-error-state">
           <p role="alert">{listState.error}</p>
@@ -3037,12 +3131,16 @@ function AccountPanel({
   onNavigate: () => void;
 }) {
   const { user, setUser, syncFavorite } = useSession();
-  const [favorites, setFavorites] = useState<FavoriteRow[]>([]),
-    [profile, setProfile] = useState<SessionUser | null>(null);
+  const [favorites, setFavorites] = useState<FavoriteRow[]>(
+      () => peekApi<FavoriteRow[]>("/api/favorites") ?? [],
+    ),
+    [profile, setProfile] = useState<SessionUser | null>(
+      () => peekApi<SessionUser>("/api/users/me") ?? null,
+    );
   const [dashboard, setDashboard] = useState<{
     users: number;
     bookings: number;
-  } | null>(null);
+  } | null>(() => peekApi<{ users: number; bookings: number }>("/api/admin/dashboard") ?? null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState(""),
     [loadedKey, setLoadedKey] = useState(""),
@@ -3050,20 +3148,31 @@ function AccountPanel({
     [retry, setRetry] = useState(0);
 
   const loadKey = `${mode}:${retry}`;
-  const loading = loadedKey !== loadKey;
+  const modePath =
+    mode === "account" || mode === "security"
+      ? "/api/users/me"
+      : mode === "admin"
+        ? "/api/admin/dashboard"
+        : "/api/favorites";
+  const rawLoading =
+    mode !== "bookings" &&
+    mode !== "trips" &&
+    loadedKey !== loadKey &&
+    peekApi(modePath) === undefined;
+  const loading = useMinLoading(rawLoading);
 
   useEffect(() => {
     if (mode === "bookings" || mode === "trips") return;
     const controller = new AbortController();
     const path =
-      mode === "account"
+      mode === "account" || mode === "security"
         ? "/api/users/me"
         : mode === "admin"
           ? "/api/admin/dashboard"
           : "/api/favorites";
     const options = { signal: controller.signal };
     const load =
-      mode === "account"
+      mode === "account" || mode === "security"
         ? api<SessionUser>(path, options).then(setProfile)
         : mode === "admin"
           ? api<{ users: number; bookings: number }>(path, options).then(
@@ -3084,6 +3193,7 @@ function AccountPanel({
   }, [mode, loadKey, setUser]);
 
   const reload = () => {
+    clearApiCache();
     setError("");
     setRetry((n) => n + 1);
   };
@@ -3123,7 +3233,7 @@ function AccountPanel({
 
   return (
     <div className="account-panel">
-      {mode !== "account" && (
+      {mode !== "account" && mode !== "security" && (
         <header className="pf-section-header">
           <h2>
             {
@@ -3154,10 +3264,7 @@ function AccountPanel({
       )}
 
       {loading ? (
-        <div className="acc-loading-box" role="status">
-          <span className="acc-spinner" aria-hidden="true" />
-          <p>Đang tải…</p>
-        </div>
+        <CatLoader label="Đang tải dữ liệu…" />
       ) : error ? (
         <div className="acc-error-state">
           <p role="alert">{error}</p>
@@ -3176,6 +3283,28 @@ function AccountPanel({
               }}
               onError={setError}
               onNotice={setNotice}
+              onOpenSecurity={() => {
+                setError("");
+                setNotice("");
+                onSwitchMode("security");
+              }}
+            />
+          )}
+
+          {mode === "security" && profile && (
+            <SecuritySettingsView
+              profile={profile}
+              onBack={() => {
+                setError("");
+                setNotice("");
+                onSwitchMode("account");
+              }}
+              onPasswordChanged={(updated, msg) => {
+                setProfile(updated);
+                setUser(updated);
+                setError("");
+                setNotice(msg);
+              }}
             />
           )}
 
@@ -3383,7 +3512,7 @@ export function AccountMenu() {
     };
   }, [user]);
 
-  const isWideDialog = ["account", "bookings", "trips", "favorites"].includes(mode);
+  const isWideDialog = ["account", "security", "bookings", "trips", "favorites"].includes(mode);
 
   return (
     <>
@@ -3486,6 +3615,10 @@ export function AccountMenu() {
                 <button onClick={() => open("favorites")}>
                   <Icon name="favorite" size={18} />
                   Địa điểm yêu thích
+                </button>
+                <button onClick={() => open("security")}>
+                  <Icon name="settings" size={18} />
+                  Cài đặt &amp; Bảo mật
                 </button>
                 <button
                   className="account-signout"

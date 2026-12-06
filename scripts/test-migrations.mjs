@@ -15,12 +15,29 @@ try {
   try { await db.query('CREATE DATABASE ' + identifier(name) + ' CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'); } finally { await db.end(); }
   await run(['migrate', 'deploy']);
   await run(['migrate', 'diff', '--from-config-datasource', '--to-schema', 'prisma/schema.prisma', '--exit-code']);
+  await run(['migrate', 'status']);
   const db2 = await mariadb.createConnection({ ...connectionOptions, database: name });
   try {
     const [tables] = await db2.query("SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'");
     const [checks] = await db2.query("SELECT COUNT(*) AS n FROM information_schema.table_constraints WHERE constraint_schema=DATABASE() AND constraint_type='CHECK'");
-    if (Number(tables.n) !== 35 || Number(checks.n) < 40) throw new Error('Missing tables/checks');
-    await writeFile('.local/migration-replay.json', JSON.stringify({ database: name, passed: true, tables: Number(tables.n), checks: Number(checks.n) }));
-    console.log('PASS: all three migrations replayed from empty MySQL; 34 application tables, original and new CHECKs, no Prisma drift.');
+    const newTables = await db2.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('password_reset_tokens','user_favorites','place_reviews','user_oauth_accounts') ORDER BY table_name");
+    const userCols = await db2.query("SELECT column_name AS c FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name IN ('address','date_of_birth','display_name','gender','has_password','nationality','passport_country','passport_expiry','passport_number','password_changed_at') ORDER BY column_name");
+    if (Number(tables.n) !== 44 || Number(checks.n) < 40 || newTables.length !== 4 || userCols.length !== 10) {
+      throw new Error(`Unexpected schema counts: tables=${tables.n}, checks=${checks.n}, newTables=${newTables.length}, userCols=${userCols.length}`);
+    }
+    await writeFile('.local/migration-replay.json', JSON.stringify({
+      database: name,
+      passed: true,
+      baseTables: Number(tables.n),
+      applicationTables: Number(tables.n) - 1,
+      checks: Number(checks.n),
+      verifiedTables: newTables.map(r => r.t),
+      verifiedUserColumns: userCols.map(r => r.c),
+    }, null, 2));
+    console.log('PASS: all 6 migrations replayed from empty MySQL; 43 application tables (44 base tables incl. _prisma_migrations), original and new CHECKs, no Prisma drift.');
   } finally { await db2.end(); }
-} catch { console.error('FAIL migration replay; main database untouched, test database retained for inspection.'); process.exitCode = 1; }
+} catch (error) {
+  console.error('FAIL migration replay; main database untouched, test database retained for inspection.');
+  if (error instanceof Error) console.error(error.message);
+  process.exitCode = 1;
+}

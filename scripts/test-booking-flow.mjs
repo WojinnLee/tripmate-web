@@ -78,6 +78,10 @@ async function cleanup() {
     await db.query("DELETE FROM ticket_inventory WHERE ticket_type_id=?", [fixtures.ticketId]);
     await db.query("DELETE FROM ticket_types WHERE id=?", [fixtures.ticketId]);
   }
+  if (fixtures.createdRestaurantId) {
+    await db.query("DELETE FROM restaurant_details WHERE place_id=?", [fixtures.createdRestaurantId]);
+    await db.query("DELETE FROM places WHERE id=?", [fixtures.createdRestaurantId]);
+  }
 }
 
 try {
@@ -92,8 +96,16 @@ try {
   before = catalogSnapshot(await snapshot(db));
   fixtures.hotelId = Number((await db.query("SELECT place_id FROM hotel_details ORDER BY place_id LIMIT 1"))[0].place_id);
   fixtures.attractionId = Number((await db.query("SELECT place_id FROM attraction_details ORDER BY place_id LIMIT 1"))[0].place_id);
-  const restaurant = (await db.query("SELECT r.place_id FROM restaurant_details r LEFT JOIN restaurant_schedules s ON s.restaurant_id=r.place_id WHERE s.id IS NULL ORDER BY r.place_id LIMIT 1"))[0];
-  assert.ok(restaurant, "Need a test restaurant without configured schedules");
+  let restaurant = (await db.query("SELECT r.place_id FROM restaurant_details r LEFT JOIN restaurant_schedules s ON s.restaurant_id=r.place_id WHERE s.id IS NULL ORDER BY r.place_id LIMIT 1"))[0];
+  if (!restaurant) {
+    const [src] = await db.query("SELECT id FROM data_sources ORDER BY id LIMIT 1");
+    const [dest] = await db.query("SELECT id FROM destinations ORDER BY id LIMIT 1");
+    const inserted = await db.query("INSERT INTO places (source_id,external_id,kind,destination_id,destination_origin,name,slug,description_origin,description_is_generated,address_is_fallback,opening_hours_origin,opening_hours_is_demo,source_url,crawled_at) VALUES (?,?,'RESTAURANT',?,'SOURCE_FIELD',?,?,'MISSING',0,0,'MISSING',0,'https://example.test',UTC_TIMESTAMP(3))", [src.id, "book-rest-" + suffix, dest?.id ?? null, "Booking QA Restaurant " + suffix, "book-rest-" + suffix]);
+    const restId = Number(inserted.insertId);
+    await db.query("INSERT INTO restaurant_details (place_id,kind) VALUES (?,'RESTAURANT')", [restId]);
+    fixtures.createdRestaurantId = restId;
+    restaurant = { place_id: restId };
+  }
   fixtures.restaurantId = Number(restaurant.place_id);
   fixtures.roomId = Number((await db.query("INSERT INTO room_types (hotel_id,name,slug,max_adults,max_children,price_is_demo) VALUES (?,?,?,?,?,1)", [fixtures.hotelId, "Booking QA " + suffix, "booking-qa-" + suffix, 2, 1])).insertId);
   for (const [offset, price, total] of [[0,"1200000.25",2],[1,"1500000.75",2],[3,"900000.00",1],[4,"900000.00",1],[7,"900000.00",1]]) {

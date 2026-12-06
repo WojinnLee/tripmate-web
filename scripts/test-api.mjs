@@ -28,6 +28,14 @@ async function request(path, status = 200) {
   } else assert.equal(body.message, 'Success');
   return body;
 }
+function assertCoordEqual(actual, expected, label) {
+  if (expected === null || expected === undefined) {
+    assert.equal(actual, expected, label);
+    return;
+  }
+  assert.notEqual(actual, null, label);
+  assert.ok(Math.abs(Number(actual) - Number(expected)) < 1e-6, `${label}: ${actual} vs ${expected}`);
+}
 function skip(label) { skipped++; console.log('NOT RUN ' + label + ': không có bản ghi phù hợp; không tạo dữ liệu kiểm thử.'); }
 try {
   db = await mariadb.createConnection({
@@ -82,8 +90,8 @@ try {
     await check(group + ' detail and decimal/date/null JSON', async () => {
       const {data} = await request('/api/' + group + '/' + sample.id);
       assert.equal(data.name, sample.name);
-      assert.equal(data.latitude, sample.latitude);
-      assert.equal(data.longitude, sample.longitude);
+      assertCoordEqual(data.latitude, sample.latitude, group + ' latitude');
+      assertCoordEqual(data.longitude, sample.longitude, group + ' longitude');
       assert.equal(data.description, sample.description);
       assert.ok(Number.isFinite(Date.parse(data.crawled_at)));
       assert.ok(Array.isArray(data.place_images));
@@ -170,8 +178,8 @@ try {
   const [noCoords] = await db.query('SELECT id,latitude,longitude FROM places WHERE latitude IS NULL OR longitude IS NULL LIMIT 1');
   if (noCoords) await check('missing coordinates preserve null', async () => {
     const {data} = await request('/api/places/' + noCoords.id);
-    assert.equal(data.latitude,noCoords.latitude);
-    assert.equal(data.longitude,noCoords.longitude);
+    assertCoordEqual(data.latitude, noCoords.latitude, 'missing latitude');
+    assertCoordEqual(data.longitude, noCoords.longitude, 'missing longitude');
   }); else skip('missing coordinates');
   const [noPrice] = await db.query('SELECT hotel_id FROM room_types WHERE reference_price IS NULL LIMIT 1');
   if (noPrice) await check('missing room price preserve null / no inventory invented', async () => {

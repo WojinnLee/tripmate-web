@@ -1,5 +1,11 @@
 import { connection } from "next/server";
-import { getPlace, listPlaces, type PlaceKind } from "@/services/place.service";
+import {
+  getPlace,
+  listPlaces,
+  PLACE_SORT_VALUES,
+  type PlaceKind,
+  type PlaceSort,
+} from "@/services/place.service";
 import { InvalidInputError, parsePagination, positiveInteger } from "./pagination";
 import { errorResponse, handleError, successResponse } from "./response";
 
@@ -9,7 +15,7 @@ export async function listHandler(request: Request, fixedKind?: PlaceKind) {
   await connection();
   try {
     const params = new URL(request.url).searchParams;
-    const allowed = ["page", "limit", "search", "city", "region", "destinationId",
+    const allowed = ["page", "limit", "search", "city", "region", "destinationId", "sort",
       ...(fixedKind ? [] : ["kind"]),
       ...(fixedKind === "HOTEL" ? ["stars"] : []),
       ...(fixedKind === "ATTRACTION" ? ["categoryId"] : []),
@@ -22,6 +28,12 @@ export async function listHandler(request: Request, fixedKind?: PlaceKind) {
     const rawKind = params.get("kind");
     if (rawKind !== null && !kinds.includes(rawKind)) {
       throw new InvalidInputError("kind phải là HOTEL, RESTAURANT hoặc ATTRACTION");
+    }
+    const rawSort = params.get("sort");
+    if (rawSort !== null && !(PLACE_SORT_VALUES as readonly string[]).includes(rawSort)) {
+      throw new InvalidInputError(
+        `sort phải là một trong: ${PLACE_SORT_VALUES.join(", ")}`,
+      );
     }
     const text = (key: string) => {
       const value = params.get(key)?.trim();
@@ -36,6 +48,7 @@ export async function listHandler(request: Request, fixedKind?: PlaceKind) {
       ...parsePagination(params), kind: fixedKind ?? (rawKind === null ? undefined : rawKind as PlaceKind),
       search: text("search"), city: text("city"), region: text("region"),
       destinationId: integer("destinationId"), stars: integer("stars", 5), categoryId: integer("categoryId"),
+      sort: rawSort === null ? undefined : (rawSort as PlaceSort),
     });
     return successResponse(result.data, result.pagination);
   } catch (error) {

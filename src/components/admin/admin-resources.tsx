@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { api, apiPage, messageOf, todayVN } from "@/lib/client-api";
 import { bookingDate, bookingMoney, bookingTime } from "@/lib/booking-display";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 import type { AdminPlaceRow } from "./admin-places";
 
 type PlaceKind = "HOTEL" | "RESTAURANT" | "ATTRACTION";
@@ -117,6 +119,7 @@ export function AdminHotelResources({
   const [rates, setRates] = useState<RoomRateRow[]>([]);
   const [inventory, setInventory] = useState<RoomInventoryRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const showLoading = useMinLoading(loading);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -353,8 +356,8 @@ export function AdminHotelResources({
       {selectedPlaceId && (
         <div className="booking-card">
           <h3>Danh sách loại phòng ({rooms.length})</h3>
-          {loading ? (
-            <p role="status">Đang tải loại phòng…</p>
+          {showLoading ? (
+            <CatLoader size={64} label="Đang tải loại phòng…" />
           ) : !rooms.length ? (
             <p className="booking-meta">Khách sạn này chưa có loại phòng nào.</p>
           ) : (
@@ -548,6 +551,7 @@ export function AdminRestaurantResources({
   const [tables, setTables] = useState<TableRow[]>([]);
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const showLoading = useMinLoading(loading);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -699,7 +703,7 @@ export function AdminRestaurantResources({
                 )}
               </div>
             </form>
-            {loading ? <p role="status">Đang tải…</p> : !tables.length ? (
+            {showLoading ? <CatLoader size={60} label="Đang tải danh sách bàn…" /> : !tables.length ? (
               <p className="booking-meta">Chưa có bàn nào được cấu hình.</p>
             ) : (
               <div className="admin-table-wrap">
@@ -765,7 +769,7 @@ export function AdminRestaurantResources({
               </label>
               <button type="submit" className="button primary" disabled={busy}>Lưu lịch</button>
             </form>
-            {loading ? <p role="status">Đang tải…</p> : !schedules.length ? (
+            {showLoading ? <CatLoader size={60} label="Đang tải lịch phục vụ…" /> : !schedules.length ? (
               <p className="booking-meta">Chưa có lịch phục vụ nào.</p>
             ) : (
               <div className="admin-table-wrap">
@@ -827,6 +831,7 @@ export function AdminAttractionResources({
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
   const [inventory, setInventory] = useState<TicketInventoryRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const showLoading = useMinLoading(loading);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -992,7 +997,7 @@ export function AdminAttractionResources({
                 )}
               </div>
             </form>
-            {loading ? <p role="status">Đang tải…</p> : !tickets.length ? (
+            {showLoading ? <CatLoader size={60} label="Đang tải danh sách vé…" /> : !tickets.length ? (
               <p className="booking-meta">Chưa có loại vé nào.</p>
             ) : (
               <div className="admin-table-wrap">

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, messageOf } from "@/lib/client-api";
+import { api, clearApiCache, messageOf, peekApi } from "@/lib/client-api";
 import { formatTripDate, placeKinds } from "@/lib/trip-display";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 
 type AdminReviewRow = {
   id: string;
@@ -54,8 +56,15 @@ export function AdminReviewsPanel() {
   const [notice, setNotice] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
+  const queryParams = new URLSearchParams();
+  if (statusFilter !== "ALL") queryParams.set("status", statusFilter);
+  if (kindFilter !== "ALL") queryParams.set("kind", kindFilter);
+  if (appliedSearch) queryParams.set("search", appliedSearch);
+  queryParams.set("limit", "50");
+  const cachedPayload = peekApi<AdminReviewsResponse>(`/api/admin/reviews?${queryParams.toString()}`);
+
   const requestKey = `${statusFilter}:${kindFilter}:${appliedSearch}:${reloadKey}`;
-  const loading = loadedKey !== requestKey;
+  const loading = useMinLoading(loadedKey !== requestKey && !cachedPayload);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -131,8 +140,9 @@ export function AdminReviewsPanel() {
     }
   }
 
-  const stats = payload?.stats;
-  const rows = payload?.data ?? [];
+  const currentPayload = payload ?? cachedPayload ?? null;
+  const stats = currentPayload?.stats;
+  const rows = currentPayload?.data ?? [];
 
   return (
     <section className="admin-section" aria-label="Quản lý đánh giá và yêu thích">
@@ -194,6 +204,8 @@ export function AdminReviewsPanel() {
             type="button"
             className="button secondary"
             onClick={() => {
+              clearApiCache();
+              setPayload(null);
               setSearchInput("");
               setAppliedSearch("");
               setKindFilter("ALL");
@@ -216,10 +228,8 @@ export function AdminReviewsPanel() {
           </p>
         )}
 
-        {loading && !payload ? (
-          <p className="booking-meta" role="status">
-            Đang tải danh sách đánh giá…
-          </p>
+        {loading ? (
+          <CatLoader label="Đang tải danh sách đánh giá…" />
         ) : !rows.length ? (
           <p className="admin-empty-inline">
             Không có đánh giá nào khớp với bộ lọc hiện tại.

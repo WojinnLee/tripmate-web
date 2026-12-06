@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Icon } from "@/components/ui/icon";
 import { applyMemberDiscountNumber } from "@/lib/member-discount";
+import { clampRatingToFive } from "@/lib/rating";
 import { useSession } from "./session-provider";
 
 export type PlaceCardItem = {
@@ -20,6 +21,7 @@ export type PlaceCardItem = {
   source_review_count?: number | null;
   review_count?: number | null;
   review_average?: number | null;
+  representative_price?: number | null;
   source_url: string | null;
   destinations?: { name: string } | null;
   hotel_details?: {
@@ -63,7 +65,12 @@ export function placePriceInfo(
   isMember = false,
 ): { current: string; original: string | null } {
   let amount = 0;
-  if (service === "attractions") {
+  if (place.representative_price != null) {
+    if (service === "attractions" && Number(place.representative_price) === 0) {
+      return { current: "Miễn phí", original: null };
+    }
+    amount = Math.round(Number(place.representative_price));
+  } else if (service === "attractions") {
     const raw = place.attraction_details?.ticket_price;
     if (raw != null && Number(raw) === 0) {
       return { current: "Miễn phí", original: null };
@@ -170,14 +177,16 @@ export function PlaceCard({
   const loc = placeLocationText(place);
   const priceInfo = placePriceInfo(place, service, Boolean(user));
   const reviewCount = place.review_count ?? 0;
-  const ratingVal =
+  const rawRating =
     place.review_average != null
-      ? Number(place.review_average).toFixed(1)
+      ? place.review_average
       : place.source_rating != null
-        ? Number(place.source_rating).toFixed(1)
+        ? place.source_rating
         : place.hotel_details?.star_rating
-          ? `${place.hotel_details.star_rating}.0`
+          ? place.hotel_details.star_rating
           : null;
+  const clampedRating = clampRatingToFive(rawRating);
+  const ratingVal = clampedRating != null ? clampedRating.toFixed(1) : null;
 
   return (
     <article className="place-card">

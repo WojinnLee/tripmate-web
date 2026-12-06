@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ApiError, conflict, requireFound } from "@/lib/api/errors";
 import { currentUser, type Actor } from "@/lib/auth/session";
 import { prisma } from "@/lib/prisma";
+import { clampRatingToFive } from "@/lib/rating";
 
 export type ReviewStatus = "VISIBLE" | "HIDDEN";
 
@@ -40,9 +41,10 @@ export async function getPlaceReviewStatsMap(
   for (const row of grouped) {
     const count = row._count._all;
     const avg = row._avg.rating;
+    const clampedAvg = count > 0 && avg != null ? clampRatingToFive(avg) : null;
     result.set(row.place_id, {
       totalReviews: count,
-      averageRating: count > 0 && avg != null ? Number(avg.toFixed(1)) : null,
+      averageRating: clampedAvg != null ? Number(clampedAvg.toFixed(1)) : null,
     });
   }
 
@@ -132,7 +134,7 @@ export async function getPlaceEngagement(placeId: number) {
     userId: r.user_id,
     userName: r.user.display_name || r.user.full_name,
     userEmail: r.user.email,
-    rating: r.rating,
+    rating: Math.min(5, Math.max(1, Math.round(r.rating))),
     comment: r.comment,
     bookingId: r.booking_id,
     bookingCode: r.booking?.booking_code ?? null,
@@ -150,7 +152,7 @@ export async function getPlaceEngagement(placeId: number) {
       averageRating,
       totalReviews,
       distribution,
-      sourceRating: place.source_rating != null ? Number(place.source_rating) : null,
+      sourceRating: clampRatingToFive(place.source_rating != null ? Number(place.source_rating) : null),
       sourceRatingScale: place.source_rating_scale != null ? Number(place.source_rating_scale) : null,
       sourceReviewCount: place.source_review_count ?? null,
     },
@@ -426,7 +428,7 @@ export async function adminListReviews(filters: {
         userId: r.user_id,
         userName,
         userEmail: r.user.email,
-        rating: r.rating,
+        rating: Math.min(5, Math.max(1, Math.round(r.rating))),
         comment: r.comment,
         bookingId: r.booking_id,
         bookingCode: r.booking?.booking_code ?? null,
@@ -498,7 +500,7 @@ export async function adminModerateReview(
     userId: updated.user_id,
     userName: updated.user.display_name || updated.user.full_name,
     userEmail: updated.user.email,
-    rating: updated.rating,
+    rating: Math.min(5, Math.max(1, Math.round(updated.rating))),
     comment: updated.comment,
     bookingId: updated.booking_id,
     bookingCode: updated.booking?.booking_code ?? null,

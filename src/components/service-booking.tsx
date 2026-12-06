@@ -4,8 +4,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, messageOf, RequestError, todayVN } from "@/lib/client-api";
+import { api, clearApiCache, messageOf, peekApi, RequestError, todayVN } from "@/lib/client-api";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 import { bookingMoney } from "@/lib/booking-display";
 import { applyMemberDiscountDecimalString } from "@/lib/member-discount";
 import { AuthEntry } from "./auth-entry";
@@ -210,20 +212,7 @@ function RoomThumb({
 }
 
 function ServiceLoadingSkeleton() {
-  return (
-    <div className="bento-skeleton-wrap" role="status" aria-label="Đang tải thông tin dịch vụ">
-      <div className="bento-skeleton-card bento-skeleton-header" />
-      <div className="bento-skeleton-gallery">
-        <div className="bento-skeleton-card bento-skeleton-hero" />
-        <div className="bento-skeleton-card bento-skeleton-side" />
-      </div>
-      <div className="bento-skeleton-overview">
-        <div className="bento-skeleton-card" />
-        <div className="bento-skeleton-card" />
-      </div>
-      <p className="booking-meta">Đang tải thông tin dịch vụ…</p>
-    </div>
-  );
+  return <CatLoader fullPage label="Đang tải thông tin dịch vụ…" />;
 }
 
 export function ServiceBooking({ service, id }: { service: Service; id: number }) {
@@ -279,7 +268,8 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
   const availabilitySection = useRef<HTMLElement>(null);
   const galleryRef = useRef<BentoGalleryHandle>(null);
 
-  const place = placeState.value;
+  const place = placeState.value ?? peekApi<Place>(`/api/${service}/${id}`);
+  const placeLoading = useMinLoading(!place && !placeState.error);
   const contactValue = contact ?? {
     contactName: user?.full_name ?? "",
     contactEmail: user?.email ?? "",
@@ -992,7 +982,9 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
         </button>
       </nav>
 
-      {!place ? (
+      {placeLoading && !placeState.error ? (
+        <ServiceLoadingSkeleton />
+      ) : !place ? (
         placeState.error ? (
           <section className="booking-card">
             <h1>{placeState.status === 404 ? "Không tìm thấy dịch vụ" : "Chi tiết dịch vụ"}</h1>
@@ -1001,6 +993,7 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
               type="button"
               className="button secondary"
               onClick={() => {
+                clearApiCache();
                 setPlaceState({});
                 setRetry((v) => v + 1);
               }}

@@ -9,6 +9,8 @@ import {
 } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 import { api, messageOf, todayVN, RequestError } from "@/lib/client-api";
 import type {
   ChatItinerary,
@@ -63,6 +65,8 @@ type TurnRecord = {
   userPrompt: string;
   reply: string;
   source: "GEMINI" | "TRIPMATE_AI";
+  model?: string | null;
+  fallbackMessage?: string | null;
   needsClarification: boolean;
   itinerary: ChatItinerary | null;
 };
@@ -284,9 +288,15 @@ export function TripPlannerWizard() {
   const [turns, setTurns] = useState<TurnRecord[]>([]);
   const [memory, setMemory] = useState<ChatMemory>(EMPTY_MEMORY);
   const [cmdBusy, setCmdBusy] = useState(false);
+  const showCmdBusy = useMinLoading(cmdBusy);
   const [cmdError, setCmdError] = useState("");
   const [savingTrip, setSavingTrip] = useState(false);
   const [savedTripId, setSavedTripId] = useState<number | null>(null);
+  const chatSaveAttemptRef = useRef<{
+    userId: number;
+    signature: string;
+    body: string;
+  } | null>(null);
 
   // 4-step modal wizard state
   const [step, setStep] = useState(0);
@@ -367,6 +377,8 @@ export function TripPlannerWizard() {
           userPrompt: trimmed,
           reply: res.reply,
           source: res.source,
+          model: res.model ?? null,
+          fallbackMessage: res.fallbackMessage ?? null,
           needsClarification: res.needsClarification,
           itinerary: res.itinerary,
         },
@@ -380,7 +392,7 @@ export function TripPlannerWizard() {
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       submitCommand();
     }
@@ -393,6 +405,7 @@ export function TripPlannerWizard() {
     setMemory(EMPTY_MEMORY);
     setCmdError("");
     setSavedTripId(null);
+    chatSaveAttemptRef.current = null;
     commandInputRef.current?.focus();
   }
 
@@ -433,48 +446,69 @@ export function TripPlannerWizard() {
 
       const payload = hasFullDbPlaces
         ? {
-            requestId: crypto.randomUUID(),
-            title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
-            destinationId: itin.destinationId,
-            startDate,
-            endDate,
-            estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
-            currency: "VND",
-            status: "DRAFT",
-            description: `${itin.companions}\n${itin.summaryText}`.slice(0, 3500),
-            itinerary: itin.days.map((d, idx) => ({
-              date: addDaysIso(startDate, idx),
-              items: d.activities.map((a) => ({
-                placeId: a.placeId!,
-                title: a.title.slice(0, 150),
-                note: `${a.period} · ${a.note}`.slice(0, 1500),
-                startTime: a.startTime,
-                endTime: a.endTime > a.startTime ? a.endTime : "23:59",
-                estimatedCost: String(a.estimatedCostVnd),
-              })),
+          requestId: crypto.randomUUID(),
+          title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
+          destinationId: itin.destinationId,
+          startDate,
+          endDate,
+          estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
+          currency: "VND",
+          status: "DRAFT",
+          description: `${itin.companions}\n${itin.summaryText}`.slice(0, 3500),
+          itinerary: itin.days.map((d, idx) => ({
+            date: addDaysIso(startDate, idx),
+            items: d.activities.map((a) => ({
+              placeId: a.placeId!,
+              title: a.title.slice(0, 150),
+              note: `${a.period} · ${a.note}`.slice(0, 1500),
+              startTime: a.startTime,
+              endTime: a.endTime > a.startTime ? a.endTime : "23:59",
+              estimatedCost: String(a.estimatedCostVnd),
             })),
-          }
+          })),
+        }
         : {
-            title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
-            ...(itin.destinationId ? { destinationId: itin.destinationId } : {}),
-            startDate,
-            endDate,
-            estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
-            currency: "VND",
-            status: "DRAFT",
-            description: `${itin.companions}\n${itin.summaryText}\n\n${textBreakdown}`.slice(
-              0,
-              3500,
-            ),
-          };
+          title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
+          ...(itin.destinationId ? { destinationId: itin.destinationId } : {}),
+          startDate,
+          endDate,
+          estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
+          currency: "VND",
+          status: "DRAFT",
+          description: `${itin.companions}\n${itin.summaryText}\n\n${textBreakdown}`.slice(
+            0,
+            3500,
+          ),
+        };
+
+      const signature = JSON.stringify({
+        destinationName: itin.destinationName,
+        daysCount: itin.daysCount,
+        totalEstimatedVnd: itin.totalEstimatedVnd,
+        firstTitle: itin.days[0]?.activities[0]?.title ?? "",
+      });
+      const cached =
+        hasFullDbPlaces &&
+          chatSaveAttemptRef.current?.userId === user.id &&
+          chatSaveAttemptRef.current.signature === signature
+          ? chatSaveAttemptRef.current.body
+          : null;
+      const body = cached ?? JSON.stringify(payload);
+      if (hasFullDbPlaces) {
+        chatSaveAttemptRef.current = { userId: user.id, signature, body };
+      }
 
       const result = await api<{ id: number }>("/api/trips", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body,
       });
+      chatSaveAttemptRef.current = null;
       setSavedTripId(result.id);
     } catch (e) {
       setCmdError(messageOf(e));
+      if (e instanceof RequestError && e.status < 500) {
+        chatSaveAttemptRef.current = null;
+      }
       if (e instanceof RequestError && e.status === 401) {
         setUser(null);
         setAuth(true);
@@ -526,18 +560,18 @@ export function TripPlannerWizard() {
     setSuggestion((s) =>
       s
         ? {
-            ...s,
-            days: s.days.map((d, di) =>
-              di !== day
-                ? d
-                : {
-                    ...d,
-                    items: d.items.map((i, ii) =>
-                      ii === item ? { ...i, ...patch } : i,
-                    ),
-                  },
-            ),
-          }
+          ...s,
+          days: s.days.map((d, di) =>
+            di !== day
+              ? d
+              : {
+                ...d,
+                items: d.items.map((i, ii) =>
+                  ii === item ? { ...i, ...patch } : i,
+                ),
+              },
+          ),
+        }
         : s,
     );
   }
@@ -613,25 +647,25 @@ export function TripPlannerWizard() {
           attempt?.userId === user.id
             ? attempt.body
             : JSON.stringify({
-                requestId: crypto.randomUUID(),
-                title: `Chuyến đi ${suggestion.destination.name}`.slice(0, 150),
-                destinationId: Number(destinationId),
-                startDate: start,
-                endDate: end,
-                estimatedBudget: budget || "0",
-                currency: "VND",
-                status: "DRAFT",
-                description: [
-                  `${style} · ${group} · ${adults} người lớn, ${children} trẻ em`,
-                  `Sở thích: ${interests.join(", ")}`,
-                  requirements,
-                  description,
-                  suggestion.aiSummary,
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-                itinerary: suggestion.days,
-              });
+              requestId: crypto.randomUUID(),
+              title: `Chuyến đi ${suggestion.destination.name}`.slice(0, 150),
+              destinationId: Number(destinationId),
+              startDate: start,
+              endDate: end,
+              estimatedBudget: budget || "0",
+              currency: "VND",
+              status: "DRAFT",
+              description: [
+                `${style} · ${group} · ${adults} người lớn, ${children} trẻ em`,
+                `Sở thích: ${interests.join(", ")}`,
+                requirements,
+                description,
+                suggestion.aiSummary,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+              itinerary: suggestion.days,
+            });
         setAttempt({ userId: user.id, body });
         const result = await api<{ id: number }>("/api/trips", {
           method: "POST",
@@ -722,7 +756,6 @@ export function TripPlannerWizard() {
                     <Icon name="retry" size={16} /> Làm mới
                   </button>
                 )}
-                <span className="ai-cmd-hint">Ctrl + Enter để gửi</span>
               </div>
 
               <button
@@ -788,9 +821,9 @@ export function TripPlannerWizard() {
                 </div>
               )}
 
-              {cmdBusy && (
+              {showCmdBusy && (
                 <div className="ai-cmd-loading" role="status">
-                  <span className="ai-cmd-spinner" aria-hidden="true" />
+                  <CatLoader size={44} />
                   <span>
                     TripMate AI đang phân tích mong muốn và sắp xếp lịch trình…
                   </span>
@@ -806,12 +839,23 @@ export function TripPlannerWizard() {
 
                   <div className="ai-cmd-reply-card">
                     <div className="ai-cmd-reply-head">
-                      <span className="ai-cmd-reply-badge">
-                        <Icon name="ai" size={16} />{" "}
+                      <span
+                        className="ai-cmd-reply-badge"
+                        data-ai-source={turn.source}
+                      >
+                        <Icon
+                          name={turn.source === "GEMINI" ? "account" : "ai"}
+                          size={16}
+                        />{" "}
                         {turn.source === "GEMINI"
-                          ? "Gemini AI"
-                          : "TripMate AI"}
+                          ? "Trợ lí TripMate"
+                          : "TripMate AI (Fallback)"}
                       </span>
+                      {turn.source === "TRIPMATE_AI" && turn.fallbackMessage && (
+                        <small className="cmd-itin-meta">
+                          {turn.fallbackMessage}
+                        </small>
+                      )}
                     </div>
                     <p className="ai-cmd-reply-text">
                       <RichInlineText text={turn.reply} />
@@ -927,8 +971,8 @@ export function TripPlannerWizard() {
                         max={
                           start
                             ? new Date(Date.parse(start) + 13 * 86400000)
-                                .toISOString()
-                                .slice(0, 10)
+                              .toISOString()
+                              .slice(0, 10)
                             : "2100-12-31"
                         }
                         value={end}
@@ -1061,7 +1105,29 @@ export function TripPlannerWizard() {
                   </p>
                   <p>{requirements}</p>
                   <p>{description}</p>
-                  <strong>Gợi ý từ dữ liệu TripMate</strong>
+                  <strong data-ai-source={suggestion.source}>
+                    {suggestion.source === "GEMINI" ? (
+                      <>
+                        <Icon name="account" size={16} /> Gợi ý bởi Trợ lí
+                        TripMate
+                      </>
+                    ) : (
+                      "Gợi ý bởi TripMate AI Engine (Fallback — Rules & Haversine)"
+                    )}
+                  </strong>
+                  {suggestion.aiSummary && <p>{suggestion.aiSummary}</p>}
+                  {suggestion.source === "TRIPMATE_AI" &&
+                    suggestion.fallbackMessage && (
+                      <p className="cmd-itin-meta">
+                        {suggestion.fallbackMessage}
+                      </p>
+                    )}
+                  {suggestion.overBudget && (
+                    <p role="status">
+                      Tổng chi phí dự toán hiện vượt ngân sách bạn nhập; bạn có
+                      thể chỉnh sửa hoạt động hoặc ngân sách bên dưới.
+                    </p>
+                  )}
                   <details>
                     <summary>Giới hạn dữ liệu cần biết</summary>
                     <ul>
@@ -1198,18 +1264,18 @@ export function TripPlannerWizard() {
                                   setSuggestion((s) =>
                                     s
                                       ? {
-                                          ...s,
-                                          days: s.days.map((d, i) =>
-                                            i === di
-                                              ? {
-                                                  ...d,
-                                                  items: d.items.filter(
-                                                    (_, j) => j !== ii,
-                                                  ),
-                                                }
-                                              : d,
-                                          ),
-                                        }
+                                        ...s,
+                                        days: s.days.map((d, i) =>
+                                          i === di
+                                            ? {
+                                              ...d,
+                                              items: d.items.filter(
+                                                (_, j) => j !== ii,
+                                              ),
+                                            }
+                                            : d,
+                                        ),
+                                      }
                                       : s,
                                   )
                                 }

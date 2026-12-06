@@ -31,6 +31,7 @@ const startDate = new Date(Date.now() + 7 * 86400000)
 const endDate = new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10);
 env.APP_ORIGIN = base;
 env.NODE_ENV = "production";
+env.GEMINI_API_KEY = "";
 const db = await mariadb.createConnection({
   ...connectionOptions,
   database: env.DATABASE_NAME,
@@ -62,10 +63,10 @@ async function call(path, method = "GET", input, cookie, expected = 200) {
     headers: {
       ...(method !== "GET"
         ? {
-            Origin: base,
-            "X-TripMate-CSRF": "1",
-            "Content-Type": "application/json",
-          }
+          Origin: base,
+          "X-TripMate-CSRF": "1",
+          "Content-Type": "application/json",
+        }
         : {}),
       ...(cookie ? { Cookie: cookie } : {}),
     },
@@ -79,7 +80,7 @@ try {
   for (let i = 0; i < 80; i++) {
     try {
       if ((await fetch(base)).ok) break;
-    } catch {}
+    } catch { }
     await sleep(250);
   }
   const email = "v3-" + randomUUID() + "@example.test",
@@ -156,8 +157,8 @@ try {
   check(
     "MySQL suggestion: actual places, 3 days, no duplicate places",
     suggestion.days.length === 3 &&
-      placeIds.length > 0 &&
-      new Set(placeIds).size === placeIds.length,
+    placeIds.length > 0 &&
+    new Set(placeIds).size === placeIds.length,
   );
   const [verified] = await db.query(
     "SELECT COUNT(*) n FROM places WHERE destination_id=1 AND id IN (?)",
@@ -342,7 +343,7 @@ try {
             document.querySelectorAll(".auth-providers button").length === 3,
         ),
       );
-      await p.screenshot({path: `.local/homepage-v3/register-compact-${width}.jpg`});
+      await p.screenshot({ path: `.local/homepage-v3/register-compact-${width}.jpg` });
       check(`${width}: compact registration fits without scrolling`, await p.eval(() => { const dialog = document.querySelector('.auth-dialog'); return dialog.scrollHeight <= dialog.clientHeight + 1 && dialog.getBoundingClientRect().height < innerHeight; }));
       await fill("[name=password]", password);
       check(
@@ -637,7 +638,7 @@ try {
   check(
     "crawler tables unchanged",
     JSON.stringify(catalogSnapshot(await snapshot(db))) ===
-      JSON.stringify(before),
+    JSON.stringify(before),
   );
   if (process.env.HOMEPAGE_INSPECT === "1") {
     const inspector = spawn(

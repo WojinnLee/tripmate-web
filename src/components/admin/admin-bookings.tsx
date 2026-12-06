@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, apiPage, messageOf } from "@/lib/client-api";
+import { api, apiPage, messageOf, peekApi, peekApiPage } from "@/lib/client-api";
+import { CatLoader } from "@/components/ui/cat-loader";
+import { useMinLoading } from "@/components/ui/min-loading";
 import {
   type Booking,
   bookingDateTime,
@@ -36,10 +38,13 @@ const statusClass: Record<string, string> = {
 export function AdminBookingsPanel() {
   const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
-  const [rows, setRows] = useState<AdminBookingRow[]>([]);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const bookingsUrl = `/api/admin/bookings?page=${page}&limit=10`;
+  const cachedBookings = peekApiPage<AdminBookingRow>(bookingsUrl);
+  const [rows, setRows] = useState<AdminBookingRow[]>(cachedBookings?.data ?? []);
+  const [totalPages, setTotalPages] = useState(cachedBookings?.pagination.totalPages ?? 1);
+  const [total, setTotal] = useState(cachedBookings?.pagination.total ?? 0);
+  const [loading, setLoading] = useState(!cachedBookings);
+  const showLoading = useMinLoading(loading && !cachedBookings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -47,6 +52,11 @@ export function AdminBookingsPanel() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<AdminBookingRow | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const cachedDetail =
+    selectedId !== null ? peekApi<AdminBookingRow>(`/api/bookings/${selectedId}`) : undefined;
+  const showDetailLoading = useMinLoading(
+    selectedId !== null && (detailLoading || !detail) && !cachedDetail,
+  );
 
   const [bookingStatusTarget, setBookingStatusTarget] = useState<"CONFIRMED" | "CANCELLED" | "COMPLETED">("CONFIRMED");
   const [bookingNote, setBookingNote] = useState("");
@@ -153,8 +163,8 @@ export function AdminBookingsPanel() {
       {notice && <p className="booking-notice" role="status">{notice}</p>}
       {error && <p className="booking-error" role="alert">{error}</p>}
 
-      {loading ? (
-        <p role="status">Đang tải danh sách booking…</p>
+      {showLoading ? (
+        <CatLoader label="Đang tải danh sách booking…" />
       ) : !rows.length ? (
         <p>Chưa có đơn đặt dịch vụ nào.</p>
       ) : (
@@ -241,8 +251,8 @@ export function AdminBookingsPanel() {
 
       {selectedId && (
         <div className="booking-card">
-          {detailLoading || !detail ? (
-            <p role="status">Đang tải chi tiết đơn #{selectedId}…</p>
+          {showDetailLoading || !detail ? (
+            <CatLoader label={`Đang tải chi tiết đơn #${selectedId}…`} />
           ) : (
             <div className="admin-booking-detail">
               <div className="admin-section-header">
@@ -379,10 +389,13 @@ export function AdminBookingsPanel() {
 export function AdminUsersPanel() {
   const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
-  const [rows, setRows] = useState<AdminUserRow[]>([]);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const usersUrl = `/api/admin/users?page=${page}&limit=10`;
+  const cachedUsers = peekApiPage<AdminUserRow>(usersUrl);
+  const [rows, setRows] = useState<AdminUserRow[]>(cachedUsers?.data ?? []);
+  const [totalPages, setTotalPages] = useState(cachedUsers?.pagination.totalPages ?? 1);
+  const [total, setTotal] = useState(cachedUsers?.pagination.total ?? 0);
+  const [loading, setLoading] = useState(!cachedUsers);
+  const showLoading = useMinLoading(loading && !cachedUsers);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -433,8 +446,8 @@ export function AdminUsersPanel() {
       </div>
       {notice && <p className="booking-notice" role="status">{notice}</p>}
       {error && <p className="booking-error" role="alert">{error}</p>}
-      {loading ? (
-        <p role="status">Đang tải danh sách tài khoản…</p>
+      {showLoading ? (
+        <CatLoader label="Đang tải danh sách tài khoản…" />
       ) : (
         <div className="admin-table-wrap">
           <table className="admin-table">
