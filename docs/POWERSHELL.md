@@ -7,7 +7,7 @@ Các lệnh dưới dùng **dev server** để cookie hoạt động qua HTTP lo
 Terminal 1:
 
 ```powershell
-Set-Location D:\Projects\TripMate\tripmate-web
+cd tripmate-web
 npm run dev -- --port 3100
 ```
 
