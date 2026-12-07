@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "npx prisma generate && npm run build",
+  "regions": ["sin1"],
+  "functions": {
+    "src/app/api/trips/chat/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/trips/suggestions/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/**/route.ts": {
+      "maxDuration": 30
+    }
+  }
+}
