@@ -67,6 +67,7 @@ export type SuggestionPlaceMeta = {
   address: string | null;
   imageUrl: string | null;
   hasCoordinates: boolean;
+  reasons?: string[];
 };
 export type Suggestion = {
   source: SuggestionSource;

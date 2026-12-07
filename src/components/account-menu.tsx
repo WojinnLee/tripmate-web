@@ -9,6 +9,7 @@ import { CatLoader } from "@/components/ui/cat-loader";
 import { useMinLoading } from "@/components/ui/min-loading";
 import { TripRouteMap } from "@/components/trip-route-map";
 import { SecuritySettingsView } from "./account-security";
+import { TravelPreferencesView } from "./travel-preferences";
 import Link from "next/link";
 import {
   type Booking,
@@ -3162,7 +3163,7 @@ function AccountPanel({
   const loading = useMinLoading(rawLoading);
 
   useEffect(() => {
-    if (mode === "bookings" || mode === "trips") return;
+    if (mode === "bookings" || mode === "trips" || mode === "preferences") return;
     const controller = new AbortController();
     const path =
       mode === "account" || mode === "security"
@@ -3227,6 +3228,14 @@ function AccountPanel({
           onSelectTrip={onSelectTrip}
           onOpenBookingDetail={(bId) => onSwitchMode("bookings", bId)}
         />
+      </div>
+    );
+  }
+
+  if (mode === "preferences") {
+    return (
+      <div className="account-panel">
+        <TravelPreferencesView />
       </div>
     );
   }
@@ -3512,7 +3521,7 @@ export function AccountMenu() {
     };
   }, [user]);
 
-  const isWideDialog = ["account", "security", "bookings", "trips", "favorites"].includes(mode);
+  const isWideDialog = ["account", "security", "preferences", "bookings", "trips", "favorites"].includes(mode);
 
   return (
     <>
@@ -3615,6 +3624,10 @@ export function AccountMenu() {
                 <button onClick={() => open("favorites")}>
                   <Icon name="favorite" size={18} />
                   Địa điểm yêu thích
+                </button>
+                <button onClick={() => open("preferences")}>
+                  <Icon name="filter" size={18} />
+                  Sở thích du lịch
                 </button>
                 <button onClick={() => open("security")}>
                   <Icon name="settings" size={18} />

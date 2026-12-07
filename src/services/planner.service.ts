@@ -19,6 +19,17 @@ import {
   type SuggestionPlaceMeta,
 } from "@/lib/validations/planner";
 
+import {
+  INTEREST_KEYWORDS,
+  type TravelInterest,
+} from "@/lib/validations/personalization";
+import {
+  buildUserPersonalizationProfile,
+  scorePlaceForProfile,
+  type PlaceScoreResult,
+  type UserPersonalizationProfile,
+} from "@/services/personalization.service";
+
 export function plannerDestinations() {
   return prisma.destinations.findMany({
     where: { places: { some: {} } },
@@ -28,35 +39,17 @@ export function plannerDestinations() {
   });
 }
 
-const interestKeywords: Record<string, string[]> = {
-  "Ẩm thực": ["ẩm thực", "food", "ăn", "quán", "nhà hàng", "đặc sản", "cafe", "cà phê", "hải sản"],
-  Biển: ["biển", "beach", "island", "đảo", "vịnh", "bay", "du thuyền", "tắm biển"],
-  "Thiên nhiên": [
-    "nature",
-    "natural",
-    "thiên nhiên",
-    "park",
-    "núi",
-    "waterfall",
-    "thác",
-    "hang",
-    "động",
-    "rừng",
-    "hồ",
-  ],
-  "Văn hóa": ["culture", "cultural", "museum", "văn hóa", "bảo tàng", "làng nghề", "chùa", "đền"],
-  "Lịch sử": ["historic", "history", "di tích", "lịch sử", "heritage", "cố đô", "hoàng thành", "lăng"],
-  "Nghỉ dưỡng": ["resort", "spa", "nghỉ dưỡng", "thư giãn", "khách sạn", "villa"],
-};
-
 type CandidatePlace = {
   id: number;
   name: string;
   kind: "HOTEL" | "RESTAURANT" | "ATTRACTION";
+  destination_id: number | null;
   address_full: string | null;
   description: string | null;
   latitude: Prisma.Decimal | null;
   longitude: Prisma.Decimal | null;
+  source_rating: Prisma.Decimal | null;
+  source_review_count: number | null;
   place_images: { url: string }[];
   attraction_details: {
     ticket_types: { name: string; price: Prisma.Decimal }[];
@@ -69,6 +62,7 @@ type CandidatePlace = {
   } | null;
   hotel_details: {
     star_rating: number | null;
+    room_types: { reference_price: Prisma.Decimal | null }[];
   } | null;
 };
 
@@ -92,7 +86,7 @@ function haversineKm(
 function extractPromptInterests(text: string, existing: string[]): string[] {
   const lower = text.toLowerCase();
   const merged = new Set(existing);
-  for (const [interest, words] of Object.entries(interestKeywords)) {
+  for (const [interest, words] of Object.entries(INTEREST_KEYWORDS)) {
     if (words.some((w) => lower.includes(w))) merged.add(interest);
   }
   return [...merged];
@@ -207,6 +201,7 @@ async function generateWithGemini(
   input: SuggestionInput,
   effectiveInterests: string[],
   favoriteIds: Set<number>,
+  profile: UserPersonalizationProfile,
   candidates: {
     hotels: CandidatePlace[];
     restaurants: CandidatePlace[];
@@ -258,6 +253,14 @@ async function generateWithGemini(
     budgetVnd: input.budget,
     interests: effectiveInterests,
     favoritePlaceIds: [...favoriteIds],
+    userProfile: profile.hasSignals
+      ? {
+          budgetTier: profile.preferences.budgetTier,
+          travelStyle: profile.preferences.travelStyle,
+          dislikes: profile.preferences.dislikes,
+          avoidPlaceIds: [...profile.avoidPlaceIds].filter((id) => placeById.has(id)),
+        }
+      : null,
     specialRequirements: input.requirements,
     naturalDescription: input.description,
     places: compactPool,
@@ -387,10 +390,13 @@ export async function suggestTrip(
           id: true,
           name: true,
           kind: true,
+          destination_id: true,
           address_full: true,
           description: true,
           latitude: true,
           longitude: true,
+          source_rating: true,
+          source_review_count: true,
           place_images: {
             orderBy: [{ is_default: "desc" }, { sort_order: "asc" }],
             take: 1,
@@ -417,6 +423,12 @@ export async function suggestTrip(
           hotel_details: {
             select: {
               star_rating: true,
+              room_types: {
+                where: { reference_price: { not: null } },
+                orderBy: { reference_price: "asc" },
+                take: 1,
+                select: { reference_price: true },
+              },
             },
           },
         },
@@ -424,7 +436,7 @@ export async function suggestTrip(
     ),
   )) as [CandidatePlace[], CandidatePlace[], CandidatePlace[]];
 
-  const [hotels, restaurants, attractions] = groups;
+  let [hotels, restaurants, attractions] = groups;
   if (!groups.some((g) => g.length)) {
     conflict("Điểm đến chưa có địa điểm để gợi ý.");
   }
@@ -434,53 +446,19 @@ export async function suggestTrip(
     placeById.set(p.id, p);
   }
 
-  const favoriteRows = userId
-    ? await prisma.user_favorites.findMany({
-        where: { user_id: userId, place: { destination_id: destination.id } },
-        select: { place_id: true },
-      })
-    : [];
-  const favoriteIds = new Set(favoriteRows.map((f) => f.place_id));
+  const profile = await buildUserPersonalizationProfile(userId);
+  const favoriteIds = new Set(
+    [...profile.favoritePlaceIds].filter((id) => placeById.has(id)),
+  );
 
   const promptText = `${input.description} ${input.requirements}`.trim();
   const effectiveInterests = extractPromptInterests(promptText, input.interests);
   const partySize = input.adults + input.children;
 
-  const scorePlace = (p: CandidatePlace) => {
-    const haystack = [
-      p.name,
-      p.description ?? "",
-      p.attraction_details?.attraction_categories.name ?? "",
-      p.attraction_details?.attraction_categories.code ?? "",
-      p.restaurant_details?.cuisine_text ?? "",
-    ]
-      .join(" ")
-      .toLowerCase();
-
-    let s = effectiveInterests.reduce(
-      (sum, interest) =>
-        sum +
-        Number((interestKeywords[interest] ?? []).some((k) => haystack.includes(k))),
-      0,
-    );
-    if (favoriteIds.has(p.id)) {
-      s += 3;
-    }
-    if (promptText) {
-      const tokens = promptText
-        .toLowerCase()
-        .split(/[\s,.;:!?/]+/)
-        .filter((t) => t.length >= 3);
-      for (const token of tokens.slice(0, 12)) {
-        if (haystack.includes(token)) s += 1;
-      }
-    }
-    return s;
-  };
-
   const perActivityBudget = new Prisma.Decimal(input.budget).div(
     Math.max(1, dates.length * 2),
   );
+  const perActivityBudgetVnd = Number(perActivityBudget);
   const withinBudget = (p: CandidatePlace) => {
     const ticket = p.attraction_details?.ticket_types[0];
     return ticket &&
@@ -490,15 +468,65 @@ export async function suggestTrip(
       : 0;
   };
 
-  attractions.sort(
-    (a, b) =>
-      scorePlace(b) - scorePlace(a) || withinBudget(b) - withinBudget(a) || a.id - b.id,
-  );
-  restaurants.sort((a, b) => scorePlace(b) - scorePlace(a) || a.id - b.id);
-  hotels.sort(
-    (a, b) =>
-      (b.hotel_details?.star_rating ?? 0) - (a.hotel_details?.star_rating ?? 0) ||
-      a.id - b.id,
+  const scoreMap = new Map<number, PlaceScoreResult>();
+  const getScore = (p: CandidatePlace): PlaceScoreResult => {
+    const cached = scoreMap.get(p.id);
+    if (cached) return cached;
+    const repPrice =
+      p.kind === "HOTEL"
+        ? (p.hotel_details?.room_types[0]?.reference_price != null
+            ? Number(p.hotel_details.room_types[0].reference_price)
+            : null)
+        : p.kind === "RESTAURANT"
+          ? (p.restaurant_details?.average_cost_per_person != null
+              ? Number(p.restaurant_details.average_cost_per_person)
+              : null)
+          : (p.attraction_details?.ticket_types[0]?.price != null
+              ? Number(p.attraction_details.ticket_types[0].price)
+              : null);
+    const rawRating = p.source_rating != null ? Number(p.source_rating) : null;
+    const res = scorePlaceForProfile(
+      {
+        id: p.id,
+        name: p.name,
+        kind: p.kind,
+        destinationId: p.destination_id,
+        description: p.description,
+        categoryName: p.attraction_details?.attraction_categories.name ?? null,
+        cuisineText: p.restaurant_details?.cuisine_text ?? null,
+        starRating: p.hotel_details?.star_rating ?? null,
+        representativePrice: repPrice,
+        effectiveRating: rawRating != null ? Math.min(5, rawRating) : null,
+        effectiveReviewCount: rawRating != null ? Math.max(p.source_review_count ?? 1, 1) : 0,
+      },
+      profile,
+      {
+        overrideInterests: effectiveInterests.filter((x): x is TravelInterest =>
+          Object.prototype.hasOwnProperty.call(INTEREST_KEYWORDS, x),
+        ),
+        extraText: promptText,
+        perActivityBudgetVnd,
+        singleDestination: true,
+      },
+    );
+    scoreMap.set(p.id, res);
+    return res;
+  };
+
+  const sortAndFilter = (list: CandidatePlace[], tieBreaker: (a: CandidatePlace, b: CandidatePlace) => number) => {
+    const scored = [...list].sort(
+      (a, b) => getScore(b).score - getScore(a).score || tieBreaker(a, b) || a.id - b.id,
+    );
+    if (!profile.hasSignals) return scored;
+    const filtered = scored.filter((p) => !getScore(p).excludedByLowRating);
+    return filtered.length >= 3 ? filtered : scored;
+  };
+
+  attractions = sortAndFilter(attractions, (a, b) => withinBudget(b) - withinBudget(a));
+  restaurants = sortAndFilter(restaurants, () => 0);
+  hotels = sortAndFilter(
+    hotels,
+    (a, b) => (b.hotel_details?.star_rating ?? 0) - (a.hotel_details?.star_rating ?? 0),
   );
 
   const geminiCall = await generateWithGemini(
@@ -507,6 +535,7 @@ export async function suggestTrip(
     input,
     effectiveInterests,
     favoriteIds,
+    profile,
     { hotels, restaurants, attractions },
     placeById,
   );
@@ -532,6 +561,7 @@ export async function suggestTrip(
       address: place.address_full,
       imageUrl: place.place_images[0]?.url ?? null,
       hasCoordinates: place.latitude != null && place.longitude != null,
+      reasons: scoreMap.get(place.id)?.reasons ?? [],
     };
   };
 

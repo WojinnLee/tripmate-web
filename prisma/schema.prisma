@@ -314,6 +314,7 @@ model users {
   favorites        user_favorites[]
   reviews          place_reviews[]
   oauth_accounts   user_oauth_accounts[]
+  travel_preferences user_travel_preferences?
   @@index([role, status])
 }
 
@@ -325,6 +326,18 @@ model user_favorites {
   place      places   @relation(fields: [place_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_user_favorites_place")
   @@id([user_id, place_id])
   @@index([place_id], map: "ix_user_favorites_place")
+}
+
+model user_travel_preferences {
+  user_id                   Int      @id
+  preferred_interests       Json
+  travel_style              String   @default("Cân bằng") @db.VarChar(30)
+  default_group             String   @default("Cặp đôi") @db.VarChar(30)
+  budget_tier               String   @default("MODERATE") @db.VarChar(20)
+  dislikes                  Json
+  preferred_destination_ids Json
+  updated_at                DateTime @updatedAt @db.DateTime(3)
+  user                      users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_user_travel_preferences_user")
 }
 
 model place_reviews {

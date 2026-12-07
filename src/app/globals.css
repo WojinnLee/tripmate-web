@@ -11019,3 +11019,74 @@ a.page-num-btn:hover {
     animation: none;
   }
 }
+
+/* Personalization reasons & action bar */
+.personalize-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.personalize-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.personalize-reason-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #edf2ff;
+  color: #244ed6;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.planner-pref-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #edf2ff;
+  border: 1px solid #dee5ef;
+  color: #172b4d;
+  font-size: 13px;
+}
+
+.planner-pref-note > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #244ed6;
+  font-weight: 500;
+}
+
+.planner-pref-edit {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid #3264ff;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #244ed6;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.planner-pref-edit:hover {
+  background: #f5f7fa;
+}
+
+.planner-pref-edit:focus-visible,
+.personalize-action-btn:focus-visible {
+  outline: 3px solid #3264ff;
+  outline-offset: 3px;
+}

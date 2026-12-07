@@ -1,4 +1,5 @@
 import { DiscoverySection } from "@/components/discovery-section";
+import { PersonalizedSection } from "@/components/personalized-section";
 import { TripPlannerWizard } from "@/components/trip-planner-wizard";
 import Image from "next/image";
 import Link from "next/link";
@@ -113,6 +114,7 @@ export default function Home() {
         </Catalog>
       </Suspense>
       <TripPlannerWizard />
+      <PersonalizedSection />
       <DiscoverySection
         service="hotels"
         title="Nơi nghỉ cho hành trình tiếp theo"

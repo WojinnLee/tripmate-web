@@ -23,6 +23,7 @@
     "test:booking": "node scripts/test-booking-flow.mjs",
     "test:payment": "node scripts/test-payment-flow.mjs",
     "test:ai": "node scripts/test-ai-planner.mjs",
+    "test:personalization": "node scripts/test-personalization.mjs",
     "db:payments:plan": "node scripts/migrate-payments.mjs --plan",
     "db:payments:apply": "node scripts/migrate-payments.mjs --apply"
   },

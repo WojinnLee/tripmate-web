@@ -19,6 +19,7 @@ import type {
   Suggestion,
   SuggestionItem,
 } from "@/lib/validations/planner";
+import type { TravelPreferences } from "@/lib/validations/personalization";
 import { useSession } from "./session-provider";
 import { AuthEntry } from "./auth-entry";
 
@@ -325,6 +326,48 @@ export function TripPlannerWizard() {
   } | null>(null);
   const generatedInput = useRef("");
   const [today, setToday] = useState("");
+  const [prefAppliedUserId, setPrefAppliedUserId] = useState<number | null>(null);
+  const [prefVersion, setPrefVersion] = useState(0);
+  const userEditedPrefsRef = useRef(false);
+  const prefApplied = Boolean(user?.id) && prefAppliedUserId === user?.id;
+
+  useEffect(() => {
+    const onPrefsUpdated = () => {
+      userEditedPrefsRef.current = false;
+      setPrefVersion((v) => v + 1);
+    };
+    window.addEventListener("tripmate:preferences-updated", onPrefsUpdated);
+    return () => {
+      window.removeEventListener("tripmate:preferences-updated", onPrefsUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
+    const currentUserId = user?.id;
+    if (!currentUserId) return;
+    const controller = new AbortController();
+    api<TravelPreferences>("/api/users/me/preferences", {
+      signal: controller.signal,
+    })
+      .then((prefs) => {
+        if (controller.signal.aborted || !prefs.isConfigured) return;
+        if (userEditedPrefsRef.current) return;
+        setInterests(prefs.preferredInterests);
+        setStyle(prefs.travelStyle);
+        setGroup(prefs.defaultGroup);
+        setBudget((cur) => {
+          if (cur.trim()) return cur;
+          if (prefs.budgetTier === "ECONOMY") return "3000000";
+          if (prefs.budgetTier === "LUXURY") return "12000000";
+          return "6000000";
+        });
+        setPrefAppliedUserId(currentUserId);
+      })
+      .catch(() => {
+        // Ignore silent preference prefill errors so wizard remains usable.
+      });
+    return () => controller.abort();
+  }, [user?.id, prefVersion]);
 
   useEffect(() => {
     if (turns.length > 0) {
@@ -984,6 +1027,27 @@ export function TripPlannerWizard() {
               )}
               {step === 1 && (
                 <section className="planner-group">
+                  {prefApplied && (
+                    <div className="planner-pref-note" role="status">
+                      <span>
+                        <Icon name="verified" size={16} /> Đã điền sẵn theo sở
+                        thích du lịch của bạn
+                      </span>
+                      <button
+                        type="button"
+                        className="planner-pref-edit"
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent("tripmate:open-account", {
+                              detail: { mode: "preferences" },
+                            }),
+                          )
+                        }
+                      >
+                        Chỉnh sửa
+                      </button>
+                    </div>
+                  )}
                   <h3>Trải nghiệm yêu thích</h3>
                   <div className="interest-options">
                     {interestsList.map((i) => (
@@ -991,13 +1055,14 @@ export function TripPlannerWizard() {
                         type="button"
                         key={i}
                         aria-pressed={interests.includes(i)}
-                        onClick={() =>
+                        onClick={() => {
+                          userEditedPrefsRef.current = true;
                           setInterests((current) =>
                             current.includes(i)
                               ? current.filter((x) => x !== i)
                               : [...current, i],
-                          )
-                        }
+                          );
+                        }}
                       >
                         {i}
                       </button>
@@ -1010,7 +1075,10 @@ export function TripPlannerWizard() {
                         type="button"
                         key={s}
                         aria-pressed={style === s}
-                        onClick={() => setStyle(s)}
+                        onClick={() => {
+                          userEditedPrefsRef.current = true;
+                          setStyle(s);
+                        }}
                       >
                         {s}
                       </button>
@@ -1023,7 +1091,10 @@ export function TripPlannerWizard() {
                         type="button"
                         key={g}
                         aria-pressed={group === g}
-                        onClick={() => setGroup(g)}
+                        onClick={() => {
+                          userEditedPrefsRef.current = true;
+                          setGroup(g);
+                        }}
                       >
                         {g}
                       </button>
@@ -1160,11 +1231,26 @@ export function TripPlannerWizard() {
                         {!day.items.length && (
                           <p>Chưa có hoạt động cho ngày này.</p>
                         )}
-                        {day.items.map((item, ii) => (
+                        {day.items.map((item, ii) => {
+                          const itemReasons =
+                            suggestion.placeMeta?.[item.placeId]?.reasons ?? [];
+                          return (
                           <article
                             className="itinerary-item"
                             key={`${item.placeId}:${ii}`}
                           >
+                            {itemReasons.length > 0 && (
+                              <div className="personalize-reasons">
+                                {itemReasons.map((reason) => (
+                                  <span
+                                    key={reason}
+                                    className="personalize-reason-tag"
+                                  >
+                                    {reason}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             <label>
                               Hoạt động
                               <input
@@ -1284,7 +1370,8 @@ export function TripPlannerWizard() {
                               </button>
                             </div>
                           </article>
-                        ))}
+                          );
+                        })}
                       </section>
                     ))}
                   </fieldset>
