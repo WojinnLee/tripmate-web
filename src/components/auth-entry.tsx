@@ -1,10 +1,18 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
 import { api, messageOf, RequestError } from "@/lib/client-api";
 import { useSession, type SessionUser } from "./session-provider";
 
+type NoticeTone = "info" | "success" | "error";
 type OAuthProviderKey = "google" | "apple" | "facebook";
 type ProviderStatusMap = Record<
   OAuthProviderKey,
@@ -20,6 +28,45 @@ const SOCIAL_PROVIDERS: ReadonlyArray<{
   { key: "facebook", label: "Facebook" },
 ];
 
+const INVALID_INPUT_STYLE: CSSProperties = {
+  borderColor: "var(--error)",
+  boxShadow: "0 0 0 1px var(--error)",
+};
+
+const BASE_NOTICE_STYLE: CSSProperties = {
+  margin: 0,
+  display: "flex",
+  alignItems: "flex-start",
+  gap: "8px",
+  padding: "10px 12px",
+  borderRadius: "8px",
+  fontSize: "13px",
+  lineHeight: 1.45,
+};
+
+const NOTICE_STYLES: Record<NoticeTone, CSSProperties> = {
+  info: {
+    ...BASE_NOTICE_STYLE,
+    background: "#f8fafc",
+    border: "1px solid var(--border)",
+    color: "var(--muted)",
+  },
+  error: {
+    ...BASE_NOTICE_STYLE,
+    background: "#fef2f2",
+    border: "1px solid #fca5a5",
+    color: "#b42318",
+    fontWeight: 500,
+  },
+  success: {
+    ...BASE_NOTICE_STYLE,
+    background: "#f0fdf4",
+    border: "1px solid #bbf7d0",
+    color: "#166534",
+    fontWeight: 500,
+  },
+};
+
 export function AuthEntry({ onClose }: { onClose: () => void }) {
   const { setUser, refresh } = useSession();
   const [stage, setStage] = useState<
@@ -29,9 +76,21 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
     [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({}),
     [notice, setNotice] = useState(""),
+    [noticeTone, setNoticeTone] = useState<NoticeTone>("info"),
+    [credentialError, setCredentialError] = useState(false),
     [busy, setBusy] = useState(false),
     [oauthProviderBusy, setOauthProviderBusy] =
       useState<OAuthProviderKey | null>(null);
+
+  const showNotice = useCallback((text: string, tone: NoticeTone = "info") => {
+    setNotice(text);
+    setNoticeTone(tone);
+  }, []);
+
+  const clearNotice = useCallback(() => {
+    setNotice("");
+    setNoticeTone("info");
+  }, []);
   const [providerStatuses, setProviderStatuses] =
     useState<ProviderStatusMap | null>(null);
   const pending = useRef(false);
@@ -76,8 +135,9 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
             onClose();
           });
       } else {
-        setNotice(
+        showNotice(
           data.message || "Đăng nhập không thành công. Vui lòng thử lại.",
+          "error",
         );
       }
     }
@@ -89,7 +149,7 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
         window.clearInterval(pollTimerRef.current);
       }
     };
-  }, [onClose, refresh]);
+  }, [onClose, refresh, showNotice]);
 
   async function startOAuth(
     provider: OAuthProviderKey,
@@ -97,10 +157,11 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
   ) {
     if (pending.current || busy) return;
     setErrors({});
-    setNotice("");
+    setCredentialError(false);
+    clearNotice();
 
     if (provider === "apple") {
-      setNotice("Đăng nhập bằng Apple hiện đang phát triển.");
+      showNotice("Đăng nhập bằng Apple hiện đang phát triển.", "info");
       return;
     }
 
@@ -118,8 +179,9 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
     }
 
     if (currentStatus && !currentStatus.configured) {
-      setNotice(
+      showNotice(
         `Đăng nhập bằng ${label} chưa được cấu hình (${currentStatus.missingEnv.join(", ")}). Vui lòng thêm khóa OAuth vào .env.local hoặc tiếp tục với Email.`,
+        "info",
       );
       return;
     }
@@ -160,7 +222,7 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
     pending.current = true;
     setBusy(true);
     setOauthProviderBusy(provider);
-    setNotice(`Đang mở cửa sổ đăng nhập ${label}…`);
+    showNotice(`Đang mở cửa sổ đăng nhập ${label}…`, "info");
 
     if (pollTimerRef.current) {
       window.clearInterval(pollTimerRef.current);
@@ -203,7 +265,8 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
           ? "Mật khẩu cần từ 8 đến 12 ký tự."
           : "Vui lòng nhập mật khẩu (tối đa 128 ký tự).";
     setErrors(next);
-    setNotice("");
+    setCredentialError(false);
+    clearNotice();
     if (Object.keys(next).length) {
       e.currentTarget
         .querySelector<HTMLInputElement>(`[name="${Object.keys(next)[0]}"]`)
@@ -219,7 +282,11 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
           body: JSON.stringify({ email: email.trim() }),
         });
         setStage(result.exists ? "login" : "unregistered");
-        setNotice(result.exists ? "Nhập mật khẩu để đăng nhập." : "");
+        if (result.exists) {
+          showNotice("Nhập mật khẩu để đăng nhập.", "info");
+        } else {
+          clearNotice();
+        }
         requestAnimationFrame(() =>
           document.getElementById("entry-password")?.focus(),
         );
@@ -234,7 +301,7 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
         setPassword("");
         if (stage === "register") {
           setStage("login");
-          setNotice("Đăng ký thành công. Nhập mật khẩu để đăng nhập.");
+          showNotice("Đăng ký thành công. Nhập mật khẩu để đăng nhập.", "success");
         } else {
           setUser(user);
           onClose();
@@ -248,8 +315,27 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
       ) {
         setStage("login");
         setPassword("");
-        setNotice("Email đã có tài khoản. Hãy đăng nhập.");
-      } else setNotice(messageOf(error));
+        showNotice("Email đã có tài khoản. Hãy đăng nhập.", "info");
+      } else if (
+        stage === "login" &&
+        error instanceof RequestError &&
+        (error.status === 401 || error.code === "INVALID_CREDENTIALS")
+      ) {
+        setCredentialError(true);
+        showNotice(
+          messageOf(error) || "Email hoặc mật khẩu không đúng.",
+          "error",
+        );
+        requestAnimationFrame(() => {
+          const input = document.getElementById(
+            "entry-password",
+          ) as HTMLInputElement | null;
+          input?.focus();
+          input?.select();
+        });
+      } else {
+        showNotice(messageOf(error), "error");
+      }
     } finally {
       pending.current = false;
       setBusy(false);
@@ -288,10 +374,12 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
               if (stage !== "register") setStage("email");
               setPassword("");
               setErrors({});
-              setNotice("");
+              setCredentialError(false);
+              clearNotice();
             }}
             aria-invalid={!!errors.email}
             aria-describedby="auth-email-error"
+            style={errors.email ? INVALID_INPUT_STYLE : undefined}
           />
           <span id="auth-email-error" className="field-error">
             {errors.email}
@@ -310,9 +398,29 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
                   stage === "register" ? "new-password" : "current-password"
                 }
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                aria-invalid={!!errors.password}
-                aria-describedby="auth-password-error"
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errors.password) {
+                    setErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.password;
+                      return next;
+                    });
+                  }
+                  setCredentialError(false);
+                  if (noticeTone === "error") clearNotice();
+                }}
+                aria-invalid={!!errors.password || credentialError}
+                aria-describedby={
+                  credentialError && !errors.password
+                    ? "auth-form-notice"
+                    : "auth-password-error"
+                }
+                style={
+                  errors.password || credentialError
+                    ? INVALID_INPUT_STYLE
+                    : undefined
+                }
               />
               <span id="auth-password-error" className="field-error">
                 {errors.password}
@@ -343,7 +451,8 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
               className="text-link"
               onClick={() => {
                 setStage("register");
-                setNotice("");
+                setCredentialError(false);
+                clearNotice();
                 requestAnimationFrame(() =>
                   document.getElementById("entry-password")?.focus(),
                 );
@@ -353,6 +462,31 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         )}
+        <p
+          id="auth-form-notice"
+          className={`auth-notice${notice ? ` is-${noticeTone}` : ""}`}
+          role={noticeTone === "error" ? "alert" : "status"}
+          aria-live={noticeTone === "error" ? "assertive" : "polite"}
+          style={notice ? NOTICE_STYLES[noticeTone] : undefined}
+        >
+          {notice ? (
+            <>
+              <span
+                style={{
+                  flexShrink: 0,
+                  marginTop: "2px",
+                  display: "inline-flex",
+                }}
+              >
+                <Icon
+                  name={noticeTone === "success" ? "verified" : "info"}
+                  size={16}
+                />
+              </span>
+              <span>{notice}</span>
+            </>
+          ) : null}
+        </p>
         {stage !== "unregistered" && (
           <button
             className="auth-action auth-email-action"
@@ -375,7 +509,8 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
               setStage("email");
               setPassword("");
               setErrors({});
-              setNotice("");
+              setCredentialError(false);
+              clearNotice();
             }}
           >
             Quay lại đăng nhập
@@ -420,9 +555,6 @@ export function AuthEntry({ onClose }: { onClose: () => void }) {
           </button>
         ))}
       </div>
-      <p className="auth-notice" role="status">
-        {notice}
-      </p>
     </div>
   );
 }

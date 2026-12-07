@@ -90,7 +90,7 @@ export async function login(input: z.infer<typeof loginSchema>) {
   const user = await prisma.users.findUnique({ where: { email: input.email } });
   dummyHash ??= hash(randomBytes(32).toString("hex"));
   const hashToVerify = user && user.has_password ? user.password_hash : await dummyHash;
-  const valid = await verify(hashToVerify, input.password);
+  const valid = await verify(hashToVerify, input.password).catch(() => false);
   if (!user || !user.has_password || !valid || user.status !== "ACTIVE") {
     throw new ApiError(401, "INVALID_CREDENTIALS", "Email hoặc mật khẩu không đúng");
   }

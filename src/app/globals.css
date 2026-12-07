@@ -2802,13 +2802,53 @@ body:has(.auth-dialog[open]) {
   justify-content: flex-start;
 }
 
+.unified-auth .auth-email input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.unified-auth .auth-email input[aria-invalid="true"]:focus {
+  border-color: var(--error);
+  box-shadow: 0 0 0 1px var(--error);
+}
+
 .unified-auth .auth-notice:empty {
   display: none;
 }
 
 .unified-auth .auth-notice {
-  margin-top: 12px;
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
   font-size: 13px;
+  line-height: 1.45;
+}
+
+.unified-auth .auth-notice .tm-fa-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.unified-auth .auth-notice.is-info {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.unified-auth .auth-notice.is-error {
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
+  color: #b42318;
+  font-weight: 500;
+}
+
+.unified-auth .auth-notice.is-success {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-weight: 500;
 }
 
 @media (max-width: 640px) {
