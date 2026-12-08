@@ -680,7 +680,7 @@ export async function suggestTrip(
     const interestSummary = effectiveInterests.length
       ? effectiveInterests.join(", ")
       : "trải nghiệm cân bằng";
-    aiSummary = `TripMate AI (Fallback) đã tối ưu ${totalPlaces} điểm dừng trong ${dates.length} ngày tại ${destination.name} theo chủ đề ${interestSummary}, nhịp đi ${input.style.toLowerCase()} cho ${partySize} khách.`;
+    aiSummary = `Trợ lý TripMate AI đã tối ưu ${totalPlaces} điểm dừng trong ${dates.length} ngày tại ${destination.name} theo chủ đề ${interestSummary}, nhịp đi ${input.style.toLowerCase()} cho ${partySize} khách.`;
   }
 
   const budgetDec = new Prisma.Decimal(input.budget);
@@ -690,8 +690,7 @@ export async function suggestTrip(
     "Giờ hoạt động là khung giờ đề xuất; vui lòng kiểm tra giờ mở cửa thực tế trước khi xuất phát.",
     source === "GEMINI"
       ? `Lộ trình được Gemini AI (${model}) sắp xếp từ 100% địa điểm có thật trong dữ liệu TripMate.`
-      : fallbackMessage ??
-        "Đang sử dụng TripMate AI Engine (Fallback: Rules Engine + Haversine Nearest-Neighbor).",
+      : "Lộ trình được Trợ lý TripMate AI sắp xếp từ 100% địa điểm có thật trong dữ liệu TripMate.",
     "Chi phí tổng hợp từ dữ liệu TripMate trong MySQL; các mục chưa có giá niêm yết được đánh dấu riêng (không do AI tự bịa).",
     "Lưu lịch trình không tự động giữ phòng, bàn hay mua vé; bạn có thể đặt dịch vụ riêng trong từng địa điểm.",
   ];

@@ -22,6 +22,7 @@ import type {
 import type { TravelPreferences } from "@/lib/validations/personalization";
 import { useSession } from "./session-provider";
 import { AuthEntry } from "./auth-entry";
+import "./trip-planner-wizard.css";
 
 const interestsList = [
   "Ẩm thực",
@@ -123,11 +124,13 @@ function ItineraryTimeline({
   itinerary,
   saving,
   savedTripId,
+  versionBadge,
   onSave,
 }: {
   itinerary: ChatItinerary;
   saving: boolean;
   savedTripId: number | null;
+  versionBadge?: string;
   onSave: (itinerary: ChatItinerary) => void;
 }) {
   const [selectedDay, setSelectedDay] = useState<number | "ALL">(0);
@@ -140,9 +143,16 @@ function ItineraryTimeline({
     <div className="cmd-itinerary-wrap">
       <div className="cmd-itin-head">
         <div>
-          <span className="cmd-itin-title">
-            {itinerary.destinationName} · {itinerary.daysCount} ngày
-          </span>
+          <div className="cmd-itin-title-row">
+            <span className="cmd-itin-title">
+              {itinerary.destinationName} · {itinerary.daysCount} ngày
+            </span>
+            {versionBadge ? (
+              <span className="cmd-itin-version-pill is-latest">
+                {versionBadge}
+              </span>
+            ) : null}
+          </div>
           <small className="cmd-itin-meta">
             Dành cho {itinerary.companions}
           </small>
@@ -278,6 +288,7 @@ export function TripPlannerWizard() {
   const content = useRef<HTMLDivElement>(null);
   const commandInputRef = useRef<HTMLTextAreaElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const latestTurnRef = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const { user, setUser } = useSession();
 
@@ -287,12 +298,17 @@ export function TripPlannerWizard() {
     { role: "user" | "assistant"; content: string }[]
   >([]);
   const [turns, setTurns] = useState<TurnRecord[]>([]);
+  const [expandedOldTurnIds, setExpandedOldTurnIds] = useState<
+    Record<string, boolean>
+  >({});
   const [memory, setMemory] = useState<ChatMemory>(EMPTY_MEMORY);
   const [cmdBusy, setCmdBusy] = useState(false);
   const showCmdBusy = useMinLoading(cmdBusy);
   const [cmdError, setCmdError] = useState("");
   const [savingTrip, setSavingTrip] = useState(false);
-  const [savedTripId, setSavedTripId] = useState<number | null>(null);
+  const [savedTripByTurn, setSavedTripByTurn] = useState<
+    Record<string, number>
+  >({});
   const chatSaveAttemptRef = useRef<{
     userId: number;
     signature: string;
@@ -371,7 +387,10 @@ export function TripPlannerWizard() {
 
   useEffect(() => {
     if (turns.length > 0) {
-      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      (latestTurnRef.current ?? resultRef.current)?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
     }
   }, [turns.length]);
 
@@ -393,7 +412,6 @@ export function TripPlannerWizard() {
     if (!trimmed || cmdBusy) return;
 
     setCmdError("");
-    setSavedTripId(null);
     const nextHistory = [
       ...history,
       { role: "user" as const, content: trimmed },
@@ -413,6 +431,9 @@ export function TripPlannerWizard() {
         ...nextHistory,
         { role: "assistant", content: res.reply },
       ]);
+      if (res.itinerary) {
+        setExpandedOldTurnIds({});
+      }
       setTurns((cur) => [
         ...cur,
         {
@@ -445,14 +466,15 @@ export function TripPlannerWizard() {
     setCommandText("");
     setHistory([]);
     setTurns([]);
+    setExpandedOldTurnIds({});
     setMemory(EMPTY_MEMORY);
     setCmdError("");
-    setSavedTripId(null);
+    setSavedTripByTurn({});
     chatSaveAttemptRef.current = null;
     commandInputRef.current?.focus();
   }
 
-  async function saveGeneratedTrip(itin: ChatItinerary) {
+  async function saveGeneratedTrip(itin: ChatItinerary, turnId: string) {
     if (savingTrip) return;
     if (!user) {
       setAuth(true);
@@ -546,7 +568,7 @@ export function TripPlannerWizard() {
         body,
       });
       chatSaveAttemptRef.current = null;
-      setSavedTripId(result.id);
+      setSavedTripByTurn((cur) => ({ ...cur, [turnId]: result.id }));
     } catch (e) {
       setCmdError(messageOf(e));
       if (e instanceof RequestError && e.status < 500) {
@@ -734,6 +756,16 @@ export function TripPlannerWizard() {
   }
 
   const latestTurn = turns[turns.length - 1] ?? null;
+  const itineraryVersionByTurnId = new Map<string, number>();
+  let totalItineraryVersions = 0;
+  let latestItineraryTurnId: string | null = null;
+  for (const t of turns) {
+    if (t.itinerary) {
+      totalItineraryVersions += 1;
+      itineraryVersionByTurnId.set(t.id, totalItineraryVersions);
+      latestItineraryTurnId = t.id;
+    }
+  }
   const hasMemory =
     memory.destinationName ||
     memory.days ||
@@ -873,47 +905,105 @@ export function TripPlannerWizard() {
                 </div>
               )}
 
-              {turns.map((turn) => (
-                <div className="ai-cmd-turn" key={turn.id}>
-                  <div className="ai-cmd-user-echo">
-                    <span>Bạn</span>
-                    <p>{turn.userPrompt}</p>
-                  </div>
+              {turns.map((turn, index) => {
+                const isLastTurn = index === turns.length - 1;
+                const version = itineraryVersionByTurnId.get(turn.id) ?? 1;
+                const isLatestItinerary =
+                  turn.itinerary !== null && turn.id === latestItineraryTurnId;
+                const isExpanded = Boolean(expandedOldTurnIds[turn.id]);
 
-                  <div className="ai-cmd-reply-card">
-                    <div className="ai-cmd-reply-head">
-                      <span
-                        className="ai-cmd-reply-badge"
-                        data-ai-source={turn.source}
-                      >
-                        <Icon
-                          name={turn.source === "GEMINI" ? "account" : "ai"}
-                          size={16}
-                        />{" "}
-                        {turn.source === "GEMINI"
-                          ? "Trợ lí TripMate"
-                          : "TripMate AI (Fallback)"}
-                      </span>
-                      {turn.source === "TRIPMATE_AI" && turn.fallbackMessage && (
-                        <small className="cmd-itin-meta">
-                          {turn.fallbackMessage}
-                        </small>
-                      )}
+                return (
+                  <div
+                    className="ai-cmd-turn"
+                    key={turn.id}
+                    ref={isLastTurn ? latestTurnRef : undefined}
+                  >
+                    <div className="ai-cmd-user-echo">
+                      <span>Bạn</span>
+                      <p>{turn.userPrompt}</p>
                     </div>
-                    <p className="ai-cmd-reply-text">
-                      <RichInlineText text={turn.reply} />
-                    </p>
-                    {turn.itinerary && (
-                      <ItineraryTimeline
-                        itinerary={turn.itinerary}
-                        saving={savingTrip}
-                        savedTripId={savedTripId}
-                        onSave={saveGeneratedTrip}
-                      />
-                    )}
+
+                    <div className="ai-cmd-reply-card">
+                      <div className="ai-cmd-reply-head">
+                        <span
+                          className="ai-cmd-reply-badge"
+                          data-ai-source={turn.source}
+                        >
+                          <Icon
+                            name={turn.source === "GEMINI" ? "account" : "ai"}
+                            size={16}
+                          />{" "}
+                          Trợ lí TripMate
+                        </span>
+                      </div>
+                      <p className="ai-cmd-reply-text">
+                        <RichInlineText text={turn.reply} />
+                      </p>
+                      {turn.itinerary ? (
+                        isLatestItinerary ? (
+                          <ItineraryTimeline
+                            itinerary={turn.itinerary}
+                            saving={savingTrip}
+                            savedTripId={savedTripByTurn[turn.id] ?? null}
+                            versionBadge={
+                              totalItineraryVersions > 1
+                                ? `Phiên bản ${version} · Mới nhất`
+                                : undefined
+                            }
+                            onSave={(itin) => saveGeneratedTrip(itin, turn.id)}
+                          />
+                        ) : (
+                          <div className="cmd-itin-history-box">
+                            <button
+                              type="button"
+                              className="cmd-itin-collapsed-toggle"
+                              aria-expanded={isExpanded}
+                              onClick={() =>
+                                setExpandedOldTurnIds((prev) => ({
+                                  ...prev,
+                                  [turn.id]: !prev[turn.id],
+                                }))
+                              }
+                            >
+                              <span className="cmd-itin-collapsed-main">
+                                <Icon name="itinerary" size={16} />
+                                <span className="cmd-itin-version-pill">
+                                  Phiên bản {version}
+                                </span>
+                                <span className="cmd-itin-collapsed-summary">
+                                  {turn.itinerary.destinationName} ·{" "}
+                                  {turn.itinerary.daysCount} ngày · Dự kiến{" "}
+                                  {formatVnd(turn.itinerary.totalEstimatedVnd)}
+                                </span>
+                              </span>
+                              <span className="cmd-itin-collapsed-action">
+                                <span>{isExpanded ? "Thu gọn" : "Xem lại"}</span>
+                                <Icon
+                                  name="expand"
+                                  size={16}
+                                  className={isExpanded ? "cmd-chevron-up" : ""}
+                                />
+                              </span>
+                            </button>
+                            {isExpanded ? (
+                              <div className="cmd-itin-history-content">
+                                <ItineraryTimeline
+                                  itinerary={turn.itinerary}
+                                  saving={savingTrip}
+                                  savedTripId={savedTripByTurn[turn.id] ?? null}
+                                  onSave={(itin) =>
+                                    saveGeneratedTrip(itin, turn.id)
+                                  }
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        )
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1177,22 +1267,10 @@ export function TripPlannerWizard() {
                   <p>{requirements}</p>
                   <p>{description}</p>
                   <strong data-ai-source={suggestion.source}>
-                    {suggestion.source === "GEMINI" ? (
-                      <>
-                        <Icon name="account" size={16} /> Gợi ý bởi Trợ lí
-                        TripMate
-                      </>
-                    ) : (
-                      "Gợi ý bởi TripMate AI Engine (Fallback — Rules & Haversine)"
-                    )}
+                    <Icon name="account" size={16} /> Gợi ý bởi Trợ lí
+                    TripMate
                   </strong>
                   {suggestion.aiSummary && <p>{suggestion.aiSummary}</p>}
-                  {suggestion.source === "TRIPMATE_AI" &&
-                    suggestion.fallbackMessage && (
-                      <p className="cmd-itin-meta">
-                        {suggestion.fallbackMessage}
-                      </p>
-                    )}
                   {suggestion.overBudget && (
                     <p role="status">
                       Tổng chi phí dự toán hiện vượt ngân sách bạn nhập; bạn có
