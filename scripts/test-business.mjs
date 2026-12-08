@@ -429,7 +429,7 @@ try {
     await call(tripPath() + '/items/reorder', { method: 'PATCH', user: owner, input: { dayId: trip.days[0].id, itemIds: [itemA.id, itemA.id] }, status: 409 });
   });
   await check('budget uses MySQL saved costs and reports overspend/missing actual', async () => {
-    const { data } = await call(tripPath() + '/budget', { user: viewer }); assert.equal(Number(data.estimatedCost), 550000.75); assert.equal(Number(data.actualCost), 200000); assert.equal(Number(data.remainingBudget), -50000.75); assert.equal(data.overBudget, true); assert.equal(data.missingActualCosts, 1);
+    const { data } = await call(tripPath() + '/budget', { user: viewer }); assert.equal(Number(data.estimatedCost), 550000.75); assert.equal(Number(data.actualCost), 200000); assert.equal(Number(data.remainingBudget), -0.25); assert.equal(data.overBudget, true); assert.equal(data.missingActualCosts, 1);
   });
   await check('link own booking idempotently and reject another users booking', async () => {
     const owned = (await newBooking(owner, [ticketItem(1)])).data;

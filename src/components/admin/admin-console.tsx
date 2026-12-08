@@ -267,7 +267,7 @@ export function AdminConsole() {
                         </div>
                       )}
                       <p className="admin-note">
-                        Giao dịch PENDING chưa tính vào khoản đã thu; số liệu cổng nội bộ là dữ liệu phát triển.
+                        Xin chào Admin
                       </p>
                     </article>
 

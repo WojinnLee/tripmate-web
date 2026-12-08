@@ -4,8 +4,8 @@ type CancellationBooking = {
   items: { start_date: Date; reservation?: { start_minute: number } | null }[];
 };
 
-export const cancellationPolicy = "Hủy toàn bộ đơn trước 00:00 ngày nhận phòng/ngày dùng vé, hoặc trước giờ đặt bàn (giờ Việt Nam). Đơn nhiều dịch vụ áp dụng mốc bắt đầu sớm nhất.";
-export const bookingHoldPolicy = "Đơn chờ xử lý đã giữ chỗ; chưa tự hết hạn. Chỗ được giải phóng khi đơn được hủy hợp lệ; các đơn chờ cần được xử lý thủ công.";
+export const cancellationPolicy = "Hủy toàn bộ đơn trước 00:00 ngày nhận phòng/ngày dùng vé, hoặc trước giờ đặt bàn";
+export const bookingHoldPolicy = "Đơn chờ xử lý đã giữ chỗ. Mất đặt trước khi đơn được hủy;";
 
 // MySQL DATE is represented at UTC midnight. Service times are UTC+07:00.
 export function serviceInstant(date: Date, minute: number) {
@@ -20,7 +20,7 @@ export function withBookingPolicy<T extends CancellationBooking>(booking: T, now
   const canCancel = statusAllows && cutoff !== null && cutoff > now;
   const reason = canCancel ? null
     : !statusAllows ? "Đơn đã hủy hoặc hoàn thành, không thể hủy thêm."
-    : "Đã đến hạn bắt đầu dịch vụ, không thể hủy đơn.";
+      : "Đã đến hạn bắt đầu dịch vụ, không thể hủy đơn.";
   return {
     ...booking,
     cancellation: {

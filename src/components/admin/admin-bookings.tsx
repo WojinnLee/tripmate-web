@@ -312,7 +312,7 @@ export function AdminBookingsPanel() {
                     </p>
                   ) : activePayment.payment_method === "INTERNAL" ? (
                     <p className="booking-meta">
-                      Thanh toán trực tuyến ({paymentStatuses[activePayment.status] ?? activePayment.status}). Giao dịch trực tuyến chỉ cập nhật theo kết quả đã xác minh từ cổng/adapter thanh toán, không ghi nhận thủ công.
+                      Thanh toán trực tuyến ({paymentStatuses[activePayment.status] ?? activePayment.status})
                     </p>
                   ) : (
                     <>

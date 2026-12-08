@@ -703,7 +703,7 @@ export function ServiceReviewsSection({
                         {rev.verifiedBooking ? (
                           <span className="review-verified-pill">
                             <Icon name="verified" size={16} /> Đã đặt qua TripMate
-                            {rev.bookingCode ? ` (${rev.bookingCode})` : ""}
+
                           </span>
                         ) : null}
                       </div>

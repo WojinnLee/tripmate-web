@@ -981,12 +981,12 @@ function BookingsPopupView({
       ? rawListState
       : cachedBookingsPage
         ? {
-            key: listKey,
-            rows: cachedBookingsPage.data,
-            total: cachedBookingsPage.pagination.total,
-            totalPages: cachedBookingsPage.pagination.totalPages,
-            error: "",
-          }
+          key: listKey,
+          rows: cachedBookingsPage.data,
+          total: cachedBookingsPage.pagination.total,
+          totalPages: cachedBookingsPage.pagination.totalPages,
+          error: "",
+        }
         : rawListState;
 
   const cachedBooking =
@@ -998,11 +998,11 @@ function BookingsPopupView({
       ? rawDetailState
       : cachedBooking
         ? {
-            key: detailKey,
-            booking: cachedBooking,
-            checkout: cachedCheckout ?? null,
-            error: "",
-          }
+          key: detailKey,
+          booking: cachedBooking,
+          checkout: cachedCheckout ?? null,
+          error: "",
+        }
         : rawDetailState;
 
   const listLoading = useMinLoading(listState.key !== listKey);
@@ -1265,7 +1265,7 @@ function BookingsPopupView({
                     </p>
                     {booking.cancellation.deadline && (
                       <p>
-                        <strong>Hạn hủy miễn phí:</strong> Trước{" "}
+                        <strong>Hạn hủy :</strong> Trước{" "}
                         {bookingDateTime(booking.cancellation.deadline)}
                       </p>
                     )}
@@ -1603,8 +1603,8 @@ function BookingsPopupView({
             const isCancelled = row.status === "CANCELLED";
             const paymentText = row.payments?.length
               ? row.payments
-                  .map((p) => paymentStatuses[p.status] ?? p.status)
-                  .join(" · ")
+                .map((p) => paymentStatuses[p.status] ?? p.status)
+                .join(" · ")
               : /^0(?:\.0{1,2})?$/.test(row.total_amount)
                 ? "Không cần trả trước"
                 : "Chưa thanh toán";
@@ -1781,12 +1781,12 @@ function TripsPopupView({
       ? rawListState
       : cachedTripsPage
         ? {
-            key: listKey,
-            rows: cachedTripsPage.data,
-            total: cachedTripsPage.pagination.total,
-            totalPages: cachedTripsPage.pagination.totalPages,
-            error: "",
-          }
+          key: listKey,
+          rows: cachedTripsPage.data,
+          total: cachedTripsPage.pagination.total,
+          totalPages: cachedTripsPage.pagination.totalPages,
+          error: "",
+        }
         : rawListState;
 
   const cachedTrip =
@@ -1798,11 +1798,11 @@ function TripsPopupView({
       ? rawDetailState
       : cachedTrip
         ? {
-            key: detailKey,
-            trip: cachedTrip,
-            budget: cachedBudget ?? null,
-            error: "",
-          }
+          key: detailKey,
+          trip: cachedTrip,
+          budget: cachedBudget ?? null,
+          error: "",
+        }
         : rawDetailState;
 
   const listLoading = useMinLoading(listState.key !== listKey);
@@ -2183,8 +2183,8 @@ function TripsPopupView({
     const isOwner = myRole === "OWNER";
     const missingDates = trip
       ? datesInRange(trip.start_date, trip.end_date).filter(
-          (d) => !trip.days.some((ex) => isoDate(ex.trip_date) === d),
-        )
+        (d) => !trip.days.some((ex) => isoDate(ex.trip_date) === d),
+      )
       : [];
     const visibleDays =
       !trip
@@ -2692,7 +2692,7 @@ function TripsPopupView({
                             <li key={item.id} className="pop-act-row">
                               <div className="pop-act-time">
                                 {item.start_minute != null &&
-                                item.end_minute != null ? (
+                                  item.end_minute != null ? (
                                   <span>
                                     {minutesToTime(item.start_minute)} –{" "}
                                     {minutesToTime(item.end_minute)}
@@ -2707,9 +2707,9 @@ function TripsPopupView({
                                   <span className="pop-act-cost">
                                     {Number(item.estimated_cost) > 0
                                       ? formatTripMoney(
-                                          item.estimated_cost,
-                                          trip.currency,
-                                        )
+                                        item.estimated_cost,
+                                        trip.currency,
+                                      )
                                       : "Chưa có dự toán"}
                                     {item.actual_cost != null
                                       ? ` (Thực tế: ${formatTripMoney(item.actual_cost, trip.currency)})`
@@ -3135,8 +3135,8 @@ function AccountPanel({
 }) {
   const { user, setUser, syncFavorite } = useSession();
   const [favorites, setFavorites] = useState<FavoriteRow[]>(
-      () => peekApi<FavoriteRow[]>("/api/favorites") ?? [],
-    ),
+    () => peekApi<FavoriteRow[]>("/api/favorites") ?? [],
+  ),
     [profile, setProfile] = useState<SessionUser | null>(
       () => peekApi<SessionUser>("/api/users/me") ?? null,
     );
@@ -3179,8 +3179,8 @@ function AccountPanel({
         ? api<SessionUser>(path, options).then(setProfile)
         : mode === "admin"
           ? api<{ users: number; bookings: number }>(path, options).then(
-              setDashboard,
-            )
+            setDashboard,
+          )
           : api<FavoriteRow[]>(path, options).then(setFavorites);
     load
       .catch((e) => {

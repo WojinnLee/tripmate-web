@@ -208,10 +208,37 @@ export function removeMember(actor: Actor, id: number, userId: number) {
 export function tripBudget(actor: Actor, id: number) {
   return transaction(async tx => {
     const trip = await access(tx, actor, id, "read");
-    const totals = await tx.trip_items.aggregate({ where: { day: { trip_id: id } }, _sum: { estimated_cost: true, actual_cost: true }, _count: { id: true, actual_cost: true } });
-    const estimated = totals._sum.estimated_cost ?? new Prisma.Decimal(0);
+    const items = await tx.trip_items.findMany({
+      where: { day: { trip_id: id } },
+      select: { estimated_cost: true, actual_cost: true },
+    });
+    let estimated = new Prisma.Decimal(0);
+    let actual = new Prisma.Decimal(0);
+    let effective = new Prisma.Decimal(0);
+    let missingActualCosts = 0;
+    for (const item of items) {
+      const est = item.estimated_cost ?? new Prisma.Decimal(0);
+      estimated = estimated.plus(est);
+      if (item.actual_cost != null) {
+        actual = actual.plus(item.actual_cost);
+        effective = effective.plus(item.actual_cost);
+      } else {
+        missingActualCosts += 1;
+        effective = effective.plus(est);
+      }
+    }
     const linked = await tx.bookings.aggregate({ where: { trip_links: { some: { trip_id: id } }, status: { not: "CANCELLED" } }, _sum: { total_amount: true } });
-    return { currency: trip.currency, budget: trip.estimated_budget, estimatedCost: estimated, actualCost: totals._sum.actual_cost ?? new Prisma.Decimal(0), missingActualCosts: totals._count.id - totals._count.actual_cost, remainingBudget: trip.estimated_budget.minus(estimated), overBudget: estimated.gt(trip.estimated_budget), linkedBookingAmount: linked._sum.total_amount ?? new Prisma.Decimal(0), linkedBookingAmountIncludedInEstimatedCost: false };
+    return {
+      currency: trip.currency,
+      budget: trip.estimated_budget,
+      estimatedCost: estimated,
+      actualCost: actual,
+      missingActualCosts,
+      remainingBudget: trip.estimated_budget.minus(effective),
+      overBudget: effective.gt(trip.estimated_budget),
+      linkedBookingAmount: linked._sum.total_amount ?? new Prisma.Decimal(0),
+      linkedBookingAmountIncludedInEstimatedCost: false,
+    };
   });
 }
 function bookingFits(items: { start_date: Date; end_date: Date; service_type: string }[], start: Date, end: Date) {
