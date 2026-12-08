@@ -38,12 +38,12 @@ export default function Home() {
         <div className="hero-shade" />
         <div className="container hero-copy">
           <span className="hero-ai-badge">
-            <Icon name="ai" size={16} /> TRỢ LÝ AI LỊCH TRÌNH VIỆT NAM
+            <Icon name="ai" size={16} /> TRỢ LÝ AI LỊCH TRÌNH
           </span>
-          <h1 id="hero-title">Lộ trình thông minh. Hành trình trọn vẹn.</h1>
+          <h1 id="hero-title">Lộ trình thông minh - Hành trình trọn vẹn.</h1>
           <p>
             Để AI lên lịch trình theo ngày, chọn nơi nghỉ, quán ngon và điểm
-            <br className="desktop-break" /> khám phá cho chuyến đi Việt Nam của
+            <br className="desktop-break" /> khám phá cho chuyến đi của
             bạn.
           </p>
           <div className="hero-actions-row">
