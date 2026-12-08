@@ -25,6 +25,7 @@ export type TripPlaceRef = {
   address_full?: string | null;
   latitude?: string | number | null;
   longitude?: string | number | null;
+  place_images?: { url: string }[];
 };
 
 export type Coordinates = {
@@ -138,9 +139,15 @@ export const placeKinds: Record<string, string> = {
 };
 
 const receiptPattern = /^\[TripMate-request:[a-f0-9-]{36}:[a-f0-9]{64}\]\n?/;
+const legacyItemNotePattern =
+  /\n?\[(?:Dự toán do người dùng xác nhận, không phải giá booking\.|Chưa có dự toán; chưa bao gồm trong tổng chi phí\.)\]/g;
 
 export function cleanTripDescription(value: string | null | undefined): string {
   return (value ?? "").replace(receiptPattern, "");
+}
+
+export function cleanTripItemNote(value: string | null | undefined): string {
+  return (value ?? "").replace(legacyItemNotePattern, "").trim();
 }
 
 export function isoDate(value: string): string {
@@ -221,6 +228,15 @@ export function formatTravelDuration(minutes: number): string {
   const h = Math.floor(rounded / 60);
   const m = rounded % 60;
   return m > 0 ? `${h} giờ ${m} phút` : `${h} giờ`;
+}
+
+export function formatShortDuration(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return "1 ph";
+  const rounded = Math.round(minutes);
+  if (rounded < 60) return `${rounded} ph`;
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  return m > 0 ? `${h}g ${m}p` : `${h}g`;
 }
 
 export function googleMapsPlaceUrl(params: {

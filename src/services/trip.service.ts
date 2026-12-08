@@ -68,6 +68,11 @@ export function getTrip(actor: Actor, id: number) {
                     address_full: true,
                     latitude: true,
                     longitude: true,
+                    place_images: {
+                      orderBy: [{ is_default: "desc" }, { sort_order: "asc" }],
+                      take: 1,
+                      select: { url: true },
+                    },
                   },
                 },
               },
@@ -249,12 +254,26 @@ export function createPlannedTrip(actor: Actor, input: z.infer<typeof plannedTri
     }
     futureDate(input.startDate);
     await validDestination(tx, input.destinationId);
-    const ids = [...new Set(input.itinerary.flatMap(day => day.items.map(item => item.placeId)))];
-    const count = await tx.places.count({ where: { id: { in: ids }, destination_id: input.destinationId } });
-    if (count !== ids.length) conflict("Địa điểm không tồn tại hoặc không thuộc điểm đến đã chọn");
+    const ids = [
+      ...new Set(
+        input.itinerary.flatMap((day) =>
+          day.items
+            .map((item) => item.placeId)
+            .filter((pid): pid is number => typeof pid === "number"),
+        ),
+      ),
+    ];
+    if (ids.length > 0) {
+      const count = await tx.places.count({
+        where: input.destinationId
+          ? { id: { in: ids }, destination_id: input.destinationId }
+          : { id: { in: ids } },
+      });
+      if (count !== ids.length) conflict("Địa điểm không tồn tại hoặc không thuộc điểm đến đã chọn");
+    }
     return tx.trips.create({
       data: {
-        owner_id: actor.id, title: input.title, description: receipt + (input.description ?? "").replace(receiptPattern, ""), destination_id: input.destinationId,
+        owner_id: actor.id, title: input.title, description: receipt + (input.description ?? "").replace(receiptPattern, ""), destination_id: input.destinationId ?? null,
         start_date: dbDate(input.startDate), end_date: dbDate(input.endDate), estimated_budget: input.estimatedBudget, currency: "VND", status: "DRAFT",
         members: { create: { user_id: actor.id, role: "OWNER" } },
         days: {
@@ -262,8 +281,8 @@ export function createPlannedTrip(actor: Actor, input: z.infer<typeof plannedTri
             trip_date: dbDate(day.date), day_number: i + 1,
             items: {
               create: day.items.map((item, order) => ({
-                place_id: item.placeId, title: item.title,
-                note: item.note + (item.estimatedCost === null ? "\n[Chưa có dự toán; chưa bao gồm trong tổng chi phí.]" : "\n[Dự toán do người dùng xác nhận, không phải giá booking.]"),
+                place_id: item.placeId ?? null, title: item.title,
+                note: item.note.trim() || null,
                 start_minute: item.startTime, end_minute: item.endTime, sort_order: order, estimated_cost: item.estimatedCost ?? "0"
               }))
             }

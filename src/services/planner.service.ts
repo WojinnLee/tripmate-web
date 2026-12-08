@@ -188,11 +188,11 @@ type GeminiValidatedItem = {
 
 type GeminiSuggestionCallResult =
   | {
-      ok: true;
-      model: string;
-      aiSummary: string;
-      days: { date: string; items: GeminiValidatedItem[] }[];
-    }
+    ok: true;
+    model: string;
+    aiSummary: string;
+    days: { date: string; items: GeminiValidatedItem[] }[];
+  }
   | { ok: false; reason: GeminiFailureReason; model: string | null };
 
 async function generateWithGemini(
@@ -255,11 +255,11 @@ async function generateWithGemini(
     favoritePlaceIds: [...favoriteIds],
     userProfile: profile.hasSignals
       ? {
-          budgetTier: profile.preferences.budgetTier,
-          travelStyle: profile.preferences.travelStyle,
-          dislikes: profile.preferences.dislikes,
-          avoidPlaceIds: [...profile.avoidPlaceIds].filter((id) => placeById.has(id)),
-        }
+        budgetTier: profile.preferences.budgetTier,
+        travelStyle: profile.preferences.travelStyle,
+        dislikes: profile.preferences.dislikes,
+        avoidPlaceIds: [...profile.avoidPlaceIds].filter((id) => placeById.has(id)),
+      }
       : null,
     specialRequirements: input.requirements,
     naturalDescription: input.description,
@@ -475,15 +475,15 @@ export async function suggestTrip(
     const repPrice =
       p.kind === "HOTEL"
         ? (p.hotel_details?.room_types[0]?.reference_price != null
-            ? Number(p.hotel_details.room_types[0].reference_price)
-            : null)
+          ? Number(p.hotel_details.room_types[0].reference_price)
+          : null)
         : p.kind === "RESTAURANT"
           ? (p.restaurant_details?.average_cost_per_person != null
-              ? Number(p.restaurant_details.average_cost_per_person)
-              : null)
+            ? Number(p.restaurant_details.average_cost_per_person)
+            : null)
           : (p.attraction_details?.ticket_types[0]?.price != null
-              ? Number(p.attraction_details.ticket_types[0].price)
-              : null);
+            ? Number(p.attraction_details.ticket_types[0].price)
+            : null);
     const rawRating = p.source_rating != null ? Number(p.source_rating) : null;
     const res = scorePlaceForProfile(
       {

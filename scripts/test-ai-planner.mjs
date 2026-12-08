@@ -1236,7 +1236,7 @@ try {
             () =>
               document
                 .querySelector(".cmd-summary-actions button.primary")
-                ?.textContent.includes("Mở chuyến đi #"),
+                ?.textContent.includes("Mở chuyến đi"),
             "chat trip saved",
           );
         }

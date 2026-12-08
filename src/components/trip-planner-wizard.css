@@ -102,6 +102,46 @@
   padding-top: 14px;
 }
 
+.cmd-tl-place-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.cmd-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.cmd-source-pill.is-db {
+  background: #e8f1ff;
+  color: #1d4ed8;
+}
+
+.cmd-source-pill.is-ext {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.cmd-tl-place-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.cmd-tl-address {
+  font-size: 12.5px;
+  color: #475569;
+  word-break: break-word;
+}
+
 @media (max-width: 640px) {
   .cmd-itin-collapsed-toggle {
     padding: 10px 12px;

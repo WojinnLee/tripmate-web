@@ -105,6 +105,27 @@ function periodEmoji(period: "Sáng" | "Chiều" | "Tối"): string {
   return "🌙";
 }
 
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function normalizeItemTimes(
+  start: string,
+  end: string,
+): { startTime: string; endTime: string } {
+  const startTime = HHMM_RE.test(start) ? start : "08:00";
+  let endTime = HHMM_RE.test(end) ? end : "23:59";
+  if (endTime <= startTime) {
+    const [h, m] = startTime.split(":").map(Number);
+    const nextMinutes = Math.min(23 * 60 + 59, h * 60 + m + 90);
+    const nh = String(Math.floor(nextMinutes / 60)).padStart(2, "0");
+    const nm = String(nextMinutes % 60).padStart(2, "0");
+    endTime = `${nh}:${nm}`;
+    if (endTime <= startTime) {
+      return { startTime: "22:30", endTime: "23:59" };
+    }
+  }
+  return { startTime, endTime };
+}
+
 function RichInlineText({ text }: { text: string }) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return (
@@ -229,6 +250,32 @@ function ItineraryTimeline({
                           <h4>{act.title}</h4>
                         )}
                       </div>
+                      <div className="cmd-tl-place-meta">
+                        {detailHref ? (
+                          <>
+                            <span className="cmd-source-pill is-db">
+                              <Icon name="place" size={16} /> Có trên TripMate
+                            </span>
+                            {act.placeName &&
+                            !act.title
+                              .toLowerCase()
+                              .includes(act.placeName.toLowerCase()) ? (
+                              <span className="cmd-tl-place-name">
+                                {act.placeName}
+                              </span>
+                            ) : null}
+                            {act.placeAddress ? (
+                              <span className="cmd-tl-address">
+                                {act.placeAddress}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <span className="cmd-source-pill is-ext">
+                            Gợi ý mở rộng
+                          </span>
+                        )}
+                      </div>
                       {act.note && <p className="cmd-tl-note">{act.note}</p>}
                       {act.tags.length > 0 && (
                         <div className="cmd-tl-tags">
@@ -265,7 +312,7 @@ function ItineraryTimeline({
                 )
               }
             >
-              Mở chuyến đi #{savedTripId} <Icon name="forward" size={16} />
+              Mở chuyến đi <Icon name="forward" size={16} />
             </button>
           ) : (
             <button
@@ -485,16 +532,13 @@ export function TripPlannerWizard() {
     setCmdError("");
     try {
       const startDate = addDaysIso(todayVN(), 3);
-      const endDate = addDaysIso(startDate, Math.max(0, itin.daysCount - 1));
+      const totalDays = Math.max(1, itin.days.length);
+      const endDate = addDaysIso(startDate, totalDays - 1);
 
-      const hasFullDbPlaces =
-        itin.destinationId != null &&
-        itin.days.every(
-          (d) =>
-            d.activities.length > 0 &&
-            d.activities.length <= 5 &&
-            d.activities.every((a) => a.placeId != null),
-        );
+      const hasStructuredItinerary =
+        itin.days.length >= 1 &&
+        itin.days.length <= 14 &&
+        itin.days.some((d) => d.activities.length > 0);
 
       const textBreakdown = itin.days
         .map(
@@ -509,42 +553,54 @@ export function TripPlannerWizard() {
         )
         .join("\n\n");
 
-      const payload = hasFullDbPlaces
+      const payload = hasStructuredItinerary
         ? {
-          requestId: crypto.randomUUID(),
-          title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
-          destinationId: itin.destinationId,
-          startDate,
-          endDate,
-          estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
-          currency: "VND",
-          status: "DRAFT",
-          description: `${itin.companions}\n${itin.summaryText}`.slice(0, 3500),
-          itinerary: itin.days.map((d, idx) => ({
-            date: addDaysIso(startDate, idx),
-            items: d.activities.map((a) => ({
-              placeId: a.placeId!,
-              title: a.title.slice(0, 150),
-              note: `${a.period} · ${a.note}`.slice(0, 1500),
-              startTime: a.startTime,
-              endTime: a.endTime > a.startTime ? a.endTime : "23:59",
-              estimatedCost: String(a.estimatedCostVnd),
+            requestId: crypto.randomUUID(),
+            title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
+            destinationId: itin.destinationId ?? null,
+            startDate,
+            endDate,
+            estimatedBudget: String(
+              Math.max(0, Math.round(itin.userBudgetVnd ?? itin.totalEstimatedVnd)),
+            ),
+            currency: "VND",
+            status: "DRAFT",
+            description: `${itin.companions}\n${itin.summaryText}`.slice(0, 3500),
+            itinerary: itin.days.map((d, idx) => ({
+              date: addDaysIso(startDate, idx),
+              items: d.activities.slice(0, 10).map((a) => {
+                const { startTime, endTime } = normalizeItemTimes(
+                  a.startTime,
+                  a.endTime,
+                );
+                return {
+                  placeId: a.placeId ?? null,
+                  title: a.title.slice(0, 150),
+                  note: `${a.period} · ${a.note}`.slice(0, 1500),
+                  startTime,
+                  endTime,
+                  estimatedCost: String(
+                    Math.max(0, Math.round(Number(a.estimatedCostVnd) || 0)),
+                  ),
+                };
+              }),
             })),
-          })),
-        }
+          }
         : {
-          title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
-          ...(itin.destinationId ? { destinationId: itin.destinationId } : {}),
-          startDate,
-          endDate,
-          estimatedBudget: String(itin.userBudgetVnd ?? itin.totalEstimatedVnd),
-          currency: "VND",
-          status: "DRAFT",
-          description: `${itin.companions}\n${itin.summaryText}\n\n${textBreakdown}`.slice(
-            0,
-            3500,
-          ),
-        };
+            title: `Chuyến đi ${itin.destinationName}`.slice(0, 150),
+            ...(itin.destinationId ? { destinationId: itin.destinationId } : {}),
+            startDate,
+            endDate,
+            estimatedBudget: String(
+              Math.max(0, Math.round(itin.userBudgetVnd ?? itin.totalEstimatedVnd)),
+            ),
+            currency: "VND",
+            status: "DRAFT",
+            description: `${itin.companions}\n${itin.summaryText}\n\n${textBreakdown}`.slice(
+              0,
+              3500,
+            ),
+          };
 
       const signature = JSON.stringify({
         destinationName: itin.destinationName,
@@ -553,13 +609,13 @@ export function TripPlannerWizard() {
         firstTitle: itin.days[0]?.activities[0]?.title ?? "",
       });
       const cached =
-        hasFullDbPlaces &&
+        hasStructuredItinerary &&
           chatSaveAttemptRef.current?.userId === user.id &&
           chatSaveAttemptRef.current.signature === signature
           ? chatSaveAttemptRef.current.body
           : null;
       const body = cached ?? JSON.stringify(payload);
-      if (hasFullDbPlaces) {
+      if (hasStructuredItinerary) {
         chatSaveAttemptRef.current = { userId: user.id, signature, body };
       }
 
@@ -739,7 +795,7 @@ export function TripPlannerWizard() {
         setSaved(result.id);
         setAttempt(null);
         setMessage(
-          `Đã lưu lịch trình #${result.id}. Xem lại trong Tài khoản → Chuyến đi của tôi.`,
+          "Đã lưu lịch trình thành công. Xem lại trong Tài khoản → Chuyến đi của tôi.",
         );
       }
     } catch (e) {
@@ -1313,141 +1369,141 @@ export function TripPlannerWizard() {
                           const itemReasons =
                             suggestion.placeMeta?.[item.placeId]?.reasons ?? [];
                           return (
-                          <article
-                            className="itinerary-item"
-                            key={`${item.placeId}:${ii}`}
-                          >
-                            {itemReasons.length > 0 && (
-                              <div className="personalize-reasons">
-                                {itemReasons.map((reason) => (
-                                  <span
-                                    key={reason}
-                                    className="personalize-reason-tag"
-                                  >
-                                    {reason}
-                                  </span>
-                                ))}
+                            <article
+                              className="itinerary-item"
+                              key={`${item.placeId}:${ii}`}
+                            >
+                              {itemReasons.length > 0 && (
+                                <div className="personalize-reasons">
+                                  {itemReasons.map((reason) => (
+                                    <span
+                                      key={reason}
+                                      className="personalize-reason-tag"
+                                    >
+                                      {reason}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <label>
+                                Hoạt động
+                                <input
+                                  required
+                                  maxLength={150}
+                                  value={item.title}
+                                  onChange={(e) =>
+                                    edit(di, ii, { title: e.target.value })
+                                  }
+                                />
+                              </label>
+                              <div className="planner-fields">
+                                <label>
+                                  Bắt đầu
+                                  <input
+                                    type="time"
+                                    required
+                                    value={item.startTime}
+                                    onChange={(e) =>
+                                      edit(di, ii, { startTime: e.target.value })
+                                    }
+                                  />
+                                </label>
+                                <label>
+                                  Kết thúc
+                                  <input
+                                    type="time"
+                                    required
+                                    value={item.endTime}
+                                    onChange={(e) =>
+                                      edit(di, ii, { endTime: e.target.value })
+                                    }
+                                  />
+                                </label>
                               </div>
-                            )}
-                            <label>
-                              Hoạt động
-                              <input
-                                required
-                                maxLength={150}
-                                value={item.title}
-                                onChange={(e) =>
-                                  edit(di, ii, { title: e.target.value })
-                                }
-                              />
-                            </label>
-                            <div className="planner-fields">
                               <label>
-                                Bắt đầu
-                                <input
-                                  type="time"
-                                  required
-                                  value={item.startTime}
+                                Ghi chú
+                                <textarea
+                                  maxLength={1500}
+                                  rows={2}
+                                  value={item.note}
                                   onChange={(e) =>
-                                    edit(di, ii, { startTime: e.target.value })
+                                    edit(di, ii, { note: e.target.value })
                                   }
                                 />
                               </label>
                               <label>
-                                Kết thúc
+                                Dự toán của bạn (VND)
                                 <input
-                                  type="time"
-                                  required
-                                  value={item.endTime}
+                                  type="number"
+                                  min={0}
+                                  max={999999999999}
+                                  step="0.01"
+                                  value={item.estimatedCost ?? ""}
+                                  placeholder="Chưa có giá"
                                   onChange={(e) =>
-                                    edit(di, ii, { endTime: e.target.value })
+                                    edit(di, ii, {
+                                      estimatedCost: e.target.value || null,
+                                    })
                                   }
                                 />
                               </label>
-                            </div>
-                            <label>
-                              Ghi chú
-                              <textarea
-                                maxLength={1500}
-                                rows={2}
-                                value={item.note}
-                                onChange={(e) =>
-                                  edit(di, ii, { note: e.target.value })
-                                }
-                              />
-                            </label>
-                            <label>
-                              Dự toán của bạn (VND)
-                              <input
-                                type="number"
-                                min={0}
-                                max={999999999999}
-                                step="0.01"
-                                value={item.estimatedCost ?? ""}
-                                placeholder="Chưa có giá"
-                                onChange={(e) =>
-                                  edit(di, ii, {
-                                    estimatedCost: e.target.value || null,
-                                  })
-                                }
-                              />
-                            </label>
-                            <div className="panel-actions">
-                              {[-1, 1].map((delta) => (
+                              <div className="panel-actions">
+                                {[-1, 1].map((delta) => (
+                                  <button
+                                    type="button"
+                                    className="button secondary"
+                                    key={delta}
+                                    disabled={
+                                      ii + delta < 0 ||
+                                      ii + delta >= day.items.length
+                                    }
+                                    onClick={() =>
+                                      setSuggestion((s) => {
+                                        if (!s) return s;
+                                        const items = [...s.days[di].items];
+                                        [items[ii], items[ii + delta]] = [
+                                          items[ii + delta],
+                                          items[ii],
+                                        ];
+                                        return {
+                                          ...s,
+                                          days: s.days.map((d, i) =>
+                                            i === di ? { ...d, items } : d,
+                                          ),
+                                        };
+                                      })
+                                    }
+                                  >
+                                    {delta < 0 ? "Lên" : "Xuống"}
+                                  </button>
+                                ))}
                                 <button
                                   type="button"
                                   className="button secondary"
-                                  key={delta}
-                                  disabled={
-                                    ii + delta < 0 ||
-                                    ii + delta >= day.items.length
-                                  }
                                   onClick={() =>
-                                    setSuggestion((s) => {
-                                      if (!s) return s;
-                                      const items = [...s.days[di].items];
-                                      [items[ii], items[ii + delta]] = [
-                                        items[ii + delta],
-                                        items[ii],
-                                      ];
-                                      return {
-                                        ...s,
-                                        days: s.days.map((d, i) =>
-                                          i === di ? { ...d, items } : d,
-                                        ),
-                                      };
-                                    })
+                                    setSuggestion((s) =>
+                                      s
+                                        ? {
+                                          ...s,
+                                          days: s.days.map((d, i) =>
+                                            i === di
+                                              ? {
+                                                ...d,
+                                                items: d.items.filter(
+                                                  (_, j) => j !== ii,
+                                                ),
+                                              }
+                                              : d,
+                                          ),
+                                        }
+                                        : s,
+                                    )
                                   }
                                 >
-                                  {delta < 0 ? "Lên" : "Xuống"}
+                                  Bỏ địa điểm
                                 </button>
-                              ))}
-                              <button
-                                type="button"
-                                className="button secondary"
-                                onClick={() =>
-                                  setSuggestion((s) =>
-                                    s
-                                      ? {
-                                        ...s,
-                                        days: s.days.map((d, i) =>
-                                          i === di
-                                            ? {
-                                              ...d,
-                                              items: d.items.filter(
-                                                (_, j) => j !== ii,
-                                              ),
-                                            }
-                                            : d,
-                                        ),
-                                      }
-                                      : s,
-                                  )
-                                }
-                              >
-                                Bỏ địa điểm
-                              </button>
-                            </div>
-                          </article>
+                              </div>
+                            </article>
                           );
                         })}
                       </section>

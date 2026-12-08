@@ -32,6 +32,7 @@ import {
 } from "@/lib/payment-display";
 import {
   cleanTripDescription,
+  cleanTripItemNote,
   datesInRange,
   formatTripDate,
   formatTripMoney,
@@ -2052,7 +2053,7 @@ function TripsPopupView({
     setActEnd(minutesToTime(item?.end_minute));
     setActEstCost(item?.estimated_cost ?? "0");
     setActActCost(item?.actual_cost ?? "");
-    setActNote(item?.note ?? "");
+    setActNote(cleanTripItemNote(item?.note));
     setPlaceQuery("");
     setActivityEditor({ mode, dayId, item });
     void searchCatalogPlaces("", destId);
@@ -2686,6 +2687,7 @@ function TripsPopupView({
                             item.place?.latitude,
                             item.place?.longitude,
                           );
+                          const displayNote = cleanTripItemNote(item.note);
                           return (
                             <li key={item.id} className="pop-act-row">
                               <div className="pop-act-time">
@@ -2737,8 +2739,8 @@ function TripsPopupView({
                                     </a>
                                   </div>
                                 )}
-                                {item.note && (
-                                  <p className="pop-act-note">{item.note}</p>
+                                {displayNote && (
+                                  <p className="pop-act-note">{displayNote}</p>
                                 )}
                               </div>
                               {canEdit && (
@@ -3665,7 +3667,7 @@ export function AccountMenu() {
       </div>
       <dialog
         ref={dialog}
-        className={`tm-dialog ${["login", "register"].includes(mode) ? "auth-dialog" : "account-dialog"} ${isWideDialog ? "pf-dialog" : ""}`}
+        className={`tm-dialog ${["login", "register"].includes(mode) ? "auth-dialog" : "account-dialog"} ${isWideDialog ? "pf-dialog" : ""}${mode === "trips" && selectedTripId ? " is-trip-detail" : ""}`}
         aria-label="Tài khoản TripMate"
         onClose={() => {
           setMode("");

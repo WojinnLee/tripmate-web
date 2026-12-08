@@ -31,7 +31,7 @@ export const suggestionSchema = z.strictObject({
 
 export const itineraryItemSchema = z
   .strictObject({
-    placeId: id,
+    placeId: id.nullable().optional(),
     title: z.string().trim().min(1).max(150),
     note: z.string().max(1500),
     startTime: time,
@@ -41,10 +41,10 @@ export const itineraryItemSchema = z
   .refine((v) => v.endTime > v.startTime, "Giờ kết thúc phải sau giờ bắt đầu");
 
 export const plannedTripSchema = tripSchema.extend({
-  destinationId: id,
+  destinationId: id.nullable().optional(),
   requestId: z.uuid(),
   itinerary: z
-    .array(z.strictObject({ date, items: z.array(itineraryItemSchema).max(5) }))
+    .array(z.strictObject({ date, items: z.array(itineraryItemSchema).max(10) }))
     .min(1)
     .max(14),
 });
@@ -203,6 +203,8 @@ export type ChatTimelineActivity = {
   estimatedCostVnd: number;
   placeId: number | null;
   serviceKind: "HOTEL" | "RESTAURANT" | "ATTRACTION" | null;
+  placeName?: string | null;
+  placeAddress?: string | null;
 };
 
 export type ChatItineraryDay = {
