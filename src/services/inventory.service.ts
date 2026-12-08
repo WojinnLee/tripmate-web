@@ -55,7 +55,15 @@ export async function hotelQuote(tx: Tx, roomId: number, checkIn: string, checkO
   const baseTotal = baseUnit?.mul(quantity) ?? null;
   const unit = baseUnit ? new Prisma.Decimal(applyMemberDiscountDecimalString(baseUnit.toFixed(2), isMember)) : null;
   const totalAmount = baseTotal ? new Prisma.Decimal(applyMemberDiscountDecimalString(baseTotal.toFixed(2), isMember)) : null;
-  const token = validRates ? quoteToken({ serviceType: "HOTEL", roomId, checkIn, checkOut, quantity, rates: rates.map(r => [dateString(r.rate_date), r.price.toFixed(2), r.currency]) }) : null;
+  const token = validRates
+    ? quoteToken({
+        serviceType: "HOTEL",
+        roomId,
+        checkIn,
+        checkOut,
+        rates: rates.map(r => [dateString(r.rate_date), r.price.toFixed(2), r.currency]),
+      })
+    : null;
   return { room, dates, inventory, rates, available: validRates && enough && capacityFits,
     reason: !validRates ? "MISSING_RATE" : !hasInventory ? "MISSING_INVENTORY" : !enough ? "INSUFFICIENT_INVENTORY" : !capacityKnown ? "MISSING_CAPACITY" : !capacityFits ? "CAPACITY_EXCEEDED" : null,
     availableRooms: hasInventory ? Math.min(...inventory.map(r => r.total_rooms - r.reserved_rooms)) : null,

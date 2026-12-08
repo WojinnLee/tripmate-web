@@ -1,5 +1,21 @@
 export const MEMBER_DISCOUNT_PERCENT = 5;
 
+export function decimalToCents(raw: string): bigint {
+  const trimmed = raw.trim();
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) return BigInt(0);
+  const whole = BigInt(match[1]);
+  const fracRaw = (match[2] ?? "").padEnd(2, "0").slice(0, 2);
+  return whole * BigInt(100) + BigInt(fracRaw);
+}
+
+export function centsToDecimalString(cents: bigint): string {
+  const safe = cents < BigInt(0) ? BigInt(0) : cents;
+  const outWhole = safe / BigInt(100);
+  const outFrac = (safe % BigInt(100)).toString().padStart(2, "0");
+  return `${outWhole}.${outFrac}`;
+}
+
 /**
  * Exact BigInt-based 5% discount rounded half-up to 2 decimal places,
  * matching MySQL/Prisma DECIMAL(12, 2) calculations across server and client.
@@ -12,13 +28,9 @@ export function applyMemberDiscountDecimalString(
   if (!isMember) return trimmed;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(trimmed);
   if (!match) return trimmed;
-  const whole = BigInt(match[1]);
-  const fracRaw = (match[2] ?? "").padEnd(2, "0").slice(0, 2);
-  const cents = whole * BigInt(100) + BigInt(fracRaw);
+  const cents = decimalToCents(trimmed);
   const discountedCents = (cents * BigInt(95) + BigInt(50)) / BigInt(100);
-  const outWhole = discountedCents / BigInt(100);
-  const outFrac = (discountedCents % BigInt(100)).toString().padStart(2, "0");
-  return `${outWhole}.${outFrac}`;
+  return centsToDecimalString(discountedCents);
 }
 
 export function applyMemberDiscountNumber(

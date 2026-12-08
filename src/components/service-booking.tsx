@@ -9,12 +9,17 @@ import { Icon } from "@/components/ui/icon";
 import { CatLoader } from "@/components/ui/cat-loader";
 import { useMinLoading } from "@/components/ui/min-loading";
 import { bookingMoney } from "@/lib/booking-display";
-import { applyMemberDiscountDecimalString } from "@/lib/member-discount";
+import {
+  applyMemberDiscountDecimalString,
+  centsToDecimalString,
+  decimalToCents,
+} from "@/lib/member-discount";
 import { AuthEntry } from "./auth-entry";
 import { useSession } from "./session-provider";
 import { BentoGallery, normalizeGalleryImageKey, type BentoGalleryHandle, type GalleryPhoto } from "./service-gallery";
 import { ServiceReviewsSection, type EngagementSummarySync } from "./service-reviews";
 import { ServiceLocationCard, ServiceMiniMapCard } from "./trip-route-map";
+import "./service-booking.css";
 
 type Service = "hotels" | "restaurants" | "attractions";
 
@@ -141,6 +146,12 @@ const dinnerSlots = ["17:30", "18:00", "18:30", "19:00", "19:30", "20:00"];
 const seatingOptions: SeatingArea[] = ["Không ưu tiên", "Trong nhà", "Ngoài trời", "Phòng riêng"];
 
 const money = bookingMoney;
+function moneyCompact(value: string): string {
+  if (!/^-?\d+(\.\d{1,2})?$/.test(value)) return "Chưa có giá";
+  const [whole, fraction = ""] = value.split(".");
+  const formatted = new Intl.NumberFormat("vi-VN").format(BigInt(whole));
+  return `${formatted}${/[1-9]/.test(fraction) ? `,${fraction.padEnd(2, "0")}` : ""}đ`;
+}
 const day = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
 const clock = (minute: number) =>
   `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -172,6 +183,134 @@ function safeHttpUrl(raw?: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function hotelStayBaseCents(opt: Option): bigint {
+  if (opt.nights && opt.nights.length > 0) {
+    return opt.nights.reduce((sum, n) => sum + decimalToCents(n.price), BigInt(0));
+  }
+  return decimalToCents(opt.originalTotalAmount ?? opt.totalAmount ?? "0");
+}
+
+function isHotelOptionSelectable(opt: Option, targetChoice: Choice | null): boolean {
+  if (!opt.available || !opt.quoteToken || opt.currency !== "VND") return false;
+  if ((opt.availableRooms ?? 0) < 1) return false;
+  if (opt.maxAdults == null) return false;
+  const childrenCount = Number(targetChoice?.children ?? "0");
+  if (childrenCount > 0 && opt.maxChildren == null) return false;
+  return true;
+}
+
+function initializeHotelQuantities(
+  roomIds: number[],
+  optionsList: Option[],
+  targetRooms: number,
+  prev: Record<number, number>,
+): Record<number, number> {
+  if (roomIds.length === 0) return {};
+  const byId = new Map<number, Option>();
+  for (const o of optionsList) {
+    if (o.roomTypeId != null) byId.set(o.roomTypeId, o);
+  }
+  const hasExactKeys =
+    Object.keys(prev).length === roomIds.length &&
+    roomIds.every((rid) => Object.prototype.hasOwnProperty.call(prev, rid));
+  if (hasExactKeys) {
+    const preserved: Record<number, number> = {};
+    for (const rid of roomIds) {
+      const avail = Math.max(0, byId.get(rid)?.availableRooms ?? 1);
+      preserved[rid] = Math.max(0, Math.min(prev[rid] ?? 0, avail));
+    }
+    return preserved;
+  }
+
+  const next: Record<number, number> = {};
+  if (roomIds.length === 1) {
+    const rid = roomIds[0];
+    const avail = Math.max(1, byId.get(rid)?.availableRooms ?? 1);
+    next[rid] = Math.max(1, Math.min(targetRooms, avail));
+    return next;
+  }
+
+  let assigned = 0;
+  for (const rid of roomIds) {
+    const avail = Math.max(0, byId.get(rid)?.availableRooms ?? 0);
+    const initial = avail >= 1 ? 1 : 0;
+    next[rid] = initial;
+    assigned += initial;
+  }
+  let remaining = Math.max(0, targetRooms - assigned);
+  for (const rid of roomIds) {
+    if (remaining <= 0) break;
+    const avail = Math.max(0, byId.get(rid)?.availableRooms ?? 0);
+    const roomLeft = Math.max(0, avail - (next[rid] ?? 0));
+    if (roomLeft > 0) {
+      const add = Math.min(roomLeft, remaining);
+      next[rid] += add;
+      remaining -= add;
+    }
+  }
+  return next;
+}
+
+function allocateGuestsToRooms(
+  activeRooms: { option: Option; qty: number }[],
+  totalAdults: number,
+  totalChildren: number,
+): { adults?: number; children?: number }[] {
+  const result = activeRooms.map((): { adults?: number; children?: number } => ({}));
+  if (activeRooms.length === 0) return result;
+
+  if (totalAdults >= activeRooms.length) {
+    const adultCounts: number[] = activeRooms.map((item) => {
+      const cap = (item.option.maxAdults ?? 0) * item.qty;
+      return cap >= 1 ? 1 : 0;
+    });
+    let remAdults = Math.max(0, totalAdults - adultCounts.reduce((a, b) => a + b, 0));
+    for (let i = 0; i < activeRooms.length && remAdults > 0; i++) {
+      const cap = (activeRooms[i].option.maxAdults ?? 0) * activeRooms[i].qty;
+      const free = Math.max(0, cap - adultCounts[i]);
+      const add = Math.min(free, remAdults);
+      adultCounts[i] += add;
+      remAdults -= add;
+    }
+
+    const childCounts = activeRooms.map(() => 0);
+    let remChildren = Math.max(0, totalChildren);
+    for (let i = 0; i < activeRooms.length && remChildren > 0; i++) {
+      const cap = (activeRooms[i].option.maxChildren ?? 0) * activeRooms[i].qty;
+      const add = Math.min(cap, remChildren);
+      childCounts[i] += add;
+      remChildren -= add;
+    }
+
+    for (let i = 0; i < activeRooms.length; i++) {
+      result[i] = { adults: adultCounts[i], children: childCounts[i] };
+    }
+    return result;
+  }
+
+  // Fewer adults than room types: prioritize rooms with higher child capacity first.
+  const order = activeRooms
+    .map((item, idx) => ({
+      idx,
+      childCap: (item.option.maxChildren ?? 0) * item.qty,
+      adultCap: (item.option.maxAdults ?? 0) * item.qty,
+    }))
+    .sort((a, b) => b.childCap - a.childCap || b.adultCap - a.adultCap || a.idx - b.idx);
+
+  let remAdults = Math.max(0, totalAdults);
+  let remChildren = Math.max(0, totalChildren);
+  for (const entry of order) {
+    if (remAdults <= 0) break;
+    if (entry.adultCap < 1) continue;
+    const assignedAdults = 1;
+    remAdults -= assignedAdults;
+    const assignedChildren = Math.min(entry.childCap, remChildren);
+    remChildren -= assignedChildren;
+    result[entry.idx] = { adults: assignedAdults, children: assignedChildren };
+  }
+  return result;
 }
 
 function RoomThumb({
@@ -243,9 +382,12 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
   const [seatingArea, setSeatingArea] = useState<SeatingArea>("Không ưu tiên");
   const [options, setOptions] = useState<Option[] | null>(null);
   const [selected, setSelected] = useState<Option | null>(null);
+  const [selectedRoomIds, setSelectedRoomIds] = useState<number[]>([]);
+  const [roomQuantities, setRoomQuantities] = useState<Record<number, number>>({});
   const [checked, setChecked] = useState<Choice | null>(null);
   const [contact, setContact] = useState<Contact | null>(null);
-  const [review, setReview] = useState(false);
+  const [specialRequest, setSpecialRequest] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -262,8 +404,9 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
   const sending = useRef(false);
   const autoAbortRef = useRef<AbortController | null>(null);
   const auth = useRef<HTMLDialogElement>(null);
+  const confirmDialogRef = useRef<HTMLDialogElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
-  const confirmHeading = useRef<HTMLHeadingElement>(null);
+  const modalErrorRef = useRef<HTMLParagraphElement>(null);
   const summaryHeading = useRef<HTMLHeadingElement>(null);
   const availabilitySection = useRef<HTMLElement>(null);
   const galleryRef = useRef<BentoGalleryHandle>(null);
@@ -320,15 +463,22 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
       const controller = new AbortController();
       autoAbortRef.current = controller;
 
+      const targetQty = Math.max(1, Number(targetChoice.quantity) || 1);
       const query: Record<string, string> =
         service === "hotels"
-          ? {
-            checkIn: targetChoice.startDate,
-            checkOut: targetChoice.endDate,
-            quantity: targetChoice.quantity,
-            adults: targetChoice.adults,
-            children: targetChoice.children,
-          }
+          ? targetQty > 1
+            ? {
+              checkIn: targetChoice.startDate,
+              checkOut: targetChoice.endDate,
+              quantity: "1",
+            }
+            : {
+              checkIn: targetChoice.startDate,
+              checkOut: targetChoice.endDate,
+              quantity: "1",
+              adults: targetChoice.adults,
+              children: targetChoice.children,
+            }
           : service === "restaurants"
             ? {
               date: targetChoice.startDate,
@@ -369,15 +519,22 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
       service !== "restaurants" &&
       options?.some((o) => o.available && o.discountPercent !== 5);
     if (!needsDiscountSync) return;
+    const checkedQty = Math.max(1, Number(checked.quantity) || 1);
     const query: Record<string, string> =
       service === "hotels"
-        ? {
-          checkIn: checked.startDate,
-          checkOut: checked.endDate,
-          quantity: checked.quantity,
-          adults: checked.adults,
-          children: checked.children,
-        }
+        ? checkedQty > 1
+          ? {
+            checkIn: checked.startDate,
+            checkOut: checked.endDate,
+            quantity: "1",
+          }
+          : {
+            checkIn: checked.startDate,
+            checkOut: checked.endDate,
+            quantity: "1",
+            adults: checked.adults,
+            children: checked.children,
+          }
         : { date: checked.startDate, quantity: checked.quantity };
     const controller = new AbortController();
     api<Option[]>(`/api/${service}/${id}/availability?${new URLSearchParams(query)}`, {
@@ -389,23 +546,30 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
         setSelected((prev) =>
           prev ? result.find((o) => optionId(o) === optionId(prev)) ?? null : null,
         );
+        if (service === "hotels") {
+          setSelectedRoomIds((prevIds) =>
+            prevIds.filter((rid) => {
+              const found = result.find((o) => o.roomTypeId === rid);
+              return Boolean(found && isHotelOptionSelectable(found, checked));
+            }),
+          );
+        }
       })
       .catch(() => { });
     return () => controller.abort();
   }, [user, checked, options, service, id]);
 
-  // Focus & mobile-scroll the booking summary heading whenever a new option is selected
-  const selectedId = selected ? optionId(selected) : null;
+  // Sync floating confirmation <dialog>
   useEffect(() => {
-    if (selectedId == null || review) return;
-    const frame = requestAnimationFrame(() => {
-      summaryHeading.current?.focus({ preventScroll: true });
-      if (window.matchMedia("(max-width: 760px)").matches) {
-        summaryHeading.current?.scrollIntoView({ block: "start" });
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [selectedId, review]);
+    const dialog = confirmDialogRef.current;
+    if (!dialog) return;
+    if (confirmOpen) {
+      if (!dialog.open) dialog.showModal();
+      requestAnimationFrame(() => summaryHeading.current?.focus({ preventScroll: true }));
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [confirmOpen]);
 
   // IntersectionObserver for sticky anchor tab active state
   useEffect(() => {
@@ -478,15 +642,23 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
 
   function showError(text: string) {
     setError(text);
-    requestAnimationFrame(() => alert.current?.focus());
+    requestAnimationFrame(() => {
+      if (confirmOpen && modalErrorRef.current) {
+        modalErrorRef.current.focus();
+      } else {
+        alert.current?.focus();
+      }
+    });
   }
 
   function change(name: keyof Choice, value: string) {
     setChoice((previous) => ({ ...previous, [name]: value }));
     setSelected(null);
+    setSelectedRoomIds([]);
+    setRoomQuantities({});
     setOptions(null);
     setChecked(null);
-    setReview(false);
+    setConfirmOpen(false);
     setError("");
     setNotice("");
   }
@@ -495,7 +667,7 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     const next = { ...choice, startDate: nextDate };
     setChoice(next);
     setSelected(null);
-    setReview(false);
+    setConfirmOpen(false);
     setError("");
     setNotice("");
     runAutoAvailability(next);
@@ -506,7 +678,7 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     const next = { ...choice, quantity: clamped };
     setChoice(next);
     setSelected(null);
-    setReview(false);
+    setConfirmOpen(false);
     setError("");
     setNotice("");
     if (next.startDate) {
@@ -520,7 +692,7 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     setSelected(null);
     setOptions(null);
     setChecked(null);
-    setReview(false);
+    setConfirmOpen(false);
     setError("");
     setNotice("");
   }
@@ -541,15 +713,22 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     if (service === "restaurants" && choice.endTime <= choice.startTime) {
       return showError("Giờ kết thúc phải sau giờ bắt đầu; chưa hỗ trợ qua nửa đêm.");
     }
+    const targetQty = Math.max(1, Number(choice.quantity) || 1);
     const query: Record<string, string> =
       service === "hotels"
-        ? {
-          checkIn: choice.startDate,
-          checkOut: choice.endDate,
-          quantity: choice.quantity,
-          adults: choice.adults,
-          children: choice.children,
-        }
+        ? targetQty > 1
+          ? {
+            checkIn: choice.startDate,
+            checkOut: choice.endDate,
+            quantity: "1",
+          }
+          : {
+            checkIn: choice.startDate,
+            checkOut: choice.endDate,
+            quantity: "1",
+            adults: choice.adults,
+            children: choice.children,
+          }
         : service === "restaurants"
           ? {
             date: choice.startDate,
@@ -563,7 +742,9 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     setError("");
     setOptions(null);
     setSelected(null);
-    setReview(false);
+    setSelectedRoomIds([]);
+    setRoomQuantities({});
+    setConfirmOpen(false);
     try {
       const result = await api<Option[]>(
         `/api/${service}/${id}/availability?${new URLSearchParams(query)}`,
@@ -578,8 +759,70 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     }
   }
 
+  function toggleHotelRoom(roomId: number) {
+    if (!checked || busy || attempt) return;
+    const targetRooms = Math.max(1, Number(checked.quantity) || 1);
+    const maxTypes = Math.min(targetRooms, 10);
+    setError("");
+    setNotice("");
+    if (targetRooms === 1) {
+      setSelectedRoomIds((prev) => {
+        if (prev.length === 1 && prev[0] === roomId) {
+          setRoomQuantities({});
+          return [];
+        }
+        setRoomQuantities({ [roomId]: 1 });
+        return [roomId];
+      });
+      return;
+    }
+    setSelectedRoomIds((prev) => {
+      if (prev.includes(roomId)) {
+        const nextIds = prev.filter((rid) => rid !== roomId);
+        setRoomQuantities({});
+        return nextIds;
+      }
+      if (prev.length >= maxTypes) return prev;
+      setRoomQuantities({});
+      return [...prev, roomId];
+    });
+  }
+
+  function openHotelConfirmModal() {
+    if (!checked || !options || selectedRoomIds.length === 0) return;
+    const targetRooms = Math.max(1, Number(checked.quantity) || 1);
+    setRoomQuantities((prev) =>
+      initializeHotelQuantities(selectedRoomIds, options, targetRooms, prev),
+    );
+    setError("");
+    setConfirmOpen(true);
+  }
+
+  function removeHotelRoom(roomId: number) {
+    if (busy || attempt) return;
+    setSelectedRoomIds((prev) => prev.filter((rid) => rid !== roomId));
+    setRoomQuantities((prev) => {
+      const next = { ...prev };
+      delete next[roomId];
+      return next;
+    });
+    setError("");
+  }
+
+  function setHotelRoomQuantity(roomId: number, nextQty: number, maxAvail: number) {
+    if (busy || attempt) return;
+    const clamped = Math.max(0, Math.min(maxAvail, nextQty));
+    setRoomQuantities((prev) => ({ ...prev, [roomId]: clamped }));
+    setError("");
+  }
+
   async function book() {
-    if (sending.current || !selected || !checked) return;
+    if (sending.current || !checked) return;
+    if (service === "hotels") {
+      if (selectedRoomIds.length === 0) return;
+    } else if (!selected) {
+      return;
+    }
     if (!user) {
       auth.current?.showModal();
       return;
@@ -589,24 +832,80 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
         "Yêu cầu trước thuộc tài khoản khác. Đăng nhập lại tài khoản đã gửi yêu cầu để kiểm tra đơn hoặc thử lại.",
       );
     }
-    const common = { placeId: id, expectedQuote: selected.quoteToken };
-    const item =
-      service === "hotels"
-        ? {
-          ...common,
+
+    let requestBody = "";
+    if (service === "hotels") {
+      const optionMap = new Map<number, Option>();
+      for (const o of options ?? []) {
+        if (o.roomTypeId != null) optionMap.set(o.roomTypeId, o);
+      }
+      const activeRooms = selectedRoomIds
+        .map((rid) => ({ option: optionMap.get(rid), qty: roomQuantities[rid] ?? 0 }))
+        .filter((x): x is { option: Option; qty: number } => Boolean(x.option && x.qty > 0));
+
+      if (activeRooms.length === 0) {
+        return showError("Vui lòng chọn số lượng ít nhất 1 phòng để đặt.");
+      }
+      if (activeRooms.length > 10) {
+        return showError("Tối đa 10 loại phòng trong một đơn đặt.");
+      }
+      for (const { option, qty } of activeRooms) {
+        if (qty > (option.availableRooms ?? 0)) {
+          return showError(`${optionName(option)} chỉ còn ${option.availableRooms ?? 0} phòng trống.`);
+        }
+      }
+      const totalAdultsReq = Number(checked.adults);
+      const totalChildrenReq = Number(checked.children);
+      const totalMaxAdults = activeRooms.reduce(
+        (sum, x) => sum + (x.option.maxAdults ?? 0) * x.qty,
+        0,
+      );
+      const totalMaxChildren = activeRooms.reduce(
+        (sum, x) => sum + (x.option.maxChildren ?? 0) * x.qty,
+        0,
+      );
+      if (totalAdultsReq > totalMaxAdults || totalChildrenReq > totalMaxChildren) {
+        return showError(
+          `Tổng sức chứa (${totalMaxAdults} người lớn, ${totalMaxChildren} trẻ em) chưa đủ cho ${totalAdultsReq} người lớn, ${totalChildrenReq} trẻ em.`,
+        );
+      }
+
+      const allocations = allocateGuestsToRooms(activeRooms, totalAdultsReq, totalChildrenReq);
+      let expectedCents = BigInt(0);
+      const items = activeRooms.map(({ option, qty }, idx) => {
+        const lineBaseCents = hotelStayBaseCents(option) * BigInt(qty);
+        const lineDiscounted = applyMemberDiscountDecimalString(
+          centsToDecimalString(lineBaseCents),
+          true,
+        );
+        expectedCents += decimalToCents(lineDiscounted);
+        const alloc = allocations[idx];
+        return {
+          placeId: id,
+          expectedQuote: option.quoteToken,
           serviceType: "HOTEL",
-          roomTypeId: selected.roomTypeId,
+          roomTypeId: option.roomTypeId,
           checkIn: checked.startDate,
           checkOut: checked.endDate,
-          quantity: Number(checked.quantity),
-          adults: Number(checked.adults),
-          children: Number(checked.children),
-        }
-        : service === "restaurants"
+          quantity: qty,
+          ...(alloc?.adults !== undefined
+            ? { adults: alloc.adults, children: alloc.children ?? 0 }
+            : {}),
+        };
+      });
+      requestBody = JSON.stringify({
+        ...contactValue,
+        expectedTotal: centsToDecimalString(expectedCents),
+        items,
+      });
+    } else {
+      const common = { placeId: id, expectedQuote: selected!.quoteToken };
+      const item =
+        service === "restaurants"
           ? {
             ...common,
             serviceType: "RESTAURANT",
-            tableId: selected.table?.id,
+            tableId: selected!.table?.id,
             date: checked.startDate,
             startTime: checked.startTime,
             endTime: checked.endTime,
@@ -615,21 +914,24 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
           : {
             ...common,
             serviceType: "ATTRACTION",
-            ticketTypeId: selected.ticketType?.id,
+            ticketTypeId: selected!.ticketType?.id,
             date: checked.startDate,
             quantity: Number(checked.quantity),
           };
-    const expectedTotal =
-      service === "restaurants"
-        ? "0"
-        : selected.totalAmount && selected.discountPercent !== 5
-          ? applyMemberDiscountDecimalString(selected.totalAmount, true)
-          : selected.totalAmount;
+      const expectedTotal =
+        service === "restaurants"
+          ? "0"
+          : selected!.totalAmount && selected!.discountPercent !== 5
+            ? applyMemberDiscountDecimalString(selected!.totalAmount, true)
+            : selected!.totalAmount;
+      requestBody = JSON.stringify({ ...contactValue, expectedTotal, items: [item] });
+    }
+
     const request =
       attempt ?? {
         userId: user.id,
         key: crypto.randomUUID(),
-        body: JSON.stringify({ ...contactValue, expectedTotal, items: [item] }),
+        body: requestBody,
       };
     setAttempt(request);
     sending.current = true;
@@ -642,8 +944,12 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
         headers: { "Idempotency-Key": request.key },
         body: request.body,
       });
-      setReview(false);
+      setConfirmOpen(false);
       setAttempt(null);
+      setSelectedRoomIds([]);
+      setRoomQuantities({});
+      setSelected(null);
+      setSpecialRequest("");
       setNotice(`Đã tạo đơn đặt #${booking.id}.`);
       window.dispatchEvent(
         new CustomEvent("tripmate:open-account", {
@@ -658,8 +964,10 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
           auth.current?.showModal();
         }
         if (err.status === 409) {
-          setReview(false);
+          setConfirmOpen(false);
           setSelected(null);
+          setSelectedRoomIds([]);
+          setRoomQuantities({});
           setOptions(null);
           setChecked(null);
           setNotice(
@@ -684,17 +992,123 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     return map;
   }, [place?.hotel_details?.room_types]);
 
-  const total = selected
-    ? service === "restaurants"
-      ? "0"
-      : selected.totalAmount && user && selected.discountPercent !== 5
-        ? applyMemberDiscountDecimalString(selected.totalAmount, true)
-        : selected.totalAmount
-    : null;
+  const hotelOptionById = useMemo(() => {
+    const map = new Map<number, Option>();
+    for (const o of options ?? []) {
+      if (o.roomTypeId != null) map.set(o.roomTypeId, o);
+    }
+    return map;
+  }, [options]);
+
+  const targetRooms = Math.max(1, Number(checked?.quantity) || 1);
+  const maxRoomTypes = Math.min(targetRooms, 10);
+  const hasHotelSelection = service === "hotels" && Boolean(checked) && selectedRoomIds.length > 0;
+
+  const hotelRoomsSummary = useMemo(() => {
+    const empty = {
+      entries: [] as {
+        roomId: number;
+        option: Option;
+        qty: number;
+        nightsCount: number;
+        unitOriginalStr: string;
+        unitDisplayStr: string;
+        lineOriginalStr: string;
+        lineDisplayStr: string;
+        lineBaseCents: bigint;
+      }[],
+      totalActiveRooms: 0,
+      originalTotalStr: "0.00",
+      displayTotalStr: "0.00",
+      totalMaxAdults: 0,
+      totalMaxChildren: 0,
+      capacityOk: false,
+      stockOk: true,
+    };
+    if (service !== "hotels" || !checked) return empty;
+    const nightsFallback = Math.max(
+      1,
+      Math.round((Date.parse(checked.endDate) - Date.parse(checked.startDate)) / 86400000) || 1,
+    );
+    const entries = selectedRoomIds
+      .map((rid) => {
+        const option = hotelOptionById.get(rid);
+        if (!option) return null;
+        const qty = roomQuantities[rid] ?? 0;
+        const nightsCount = option.nights?.length ?? nightsFallback;
+        const unitBaseCents = hotelStayBaseCents(option);
+        const unitOriginalStr = centsToDecimalString(unitBaseCents);
+        const unitDisplayStr = applyMemberDiscountDecimalString(unitOriginalStr, Boolean(user));
+        const lineBaseCents = unitBaseCents * BigInt(qty);
+        const lineOriginalStr = centsToDecimalString(lineBaseCents);
+        const lineDisplayStr = applyMemberDiscountDecimalString(lineOriginalStr, Boolean(user));
+        return {
+          roomId: rid,
+          option,
+          qty,
+          nightsCount,
+          unitOriginalStr,
+          unitDisplayStr,
+          lineOriginalStr,
+          lineDisplayStr,
+          lineBaseCents,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const active = entries.filter((e) => e.qty > 0);
+    const totalActiveRooms = active.reduce((s, e) => s + e.qty, 0);
+    const originalCents = active.reduce((s, e) => s + e.lineBaseCents, BigInt(0));
+    const discountedCents = active.reduce((s, e) => s + decimalToCents(e.lineDisplayStr), BigInt(0));
+    const totalMaxAdults = active.reduce((s, e) => s + (e.option.maxAdults ?? 0) * e.qty, 0);
+    const totalMaxChildren = active.reduce((s, e) => s + (e.option.maxChildren ?? 0) * e.qty, 0);
+    const reqAdults = Number(checked.adults);
+    const reqChildren = Number(checked.children);
+    const capacityOk =
+      totalActiveRooms > 0 && reqAdults <= totalMaxAdults && reqChildren <= totalMaxChildren;
+    const stockOk = active.every((e) => e.qty <= (e.option.availableRooms ?? 0));
+
+    return {
+      entries,
+      totalActiveRooms,
+      originalTotalStr: centsToDecimalString(originalCents),
+      displayTotalStr: centsToDecimalString(discountedCents),
+      totalMaxAdults,
+      totalMaxChildren,
+      capacityOk,
+      stockOk,
+    };
+  }, [service, checked, selectedRoomIds, hotelOptionById, roomQuantities, user]);
+
+  const total =
+    service === "hotels"
+      ? hasHotelSelection
+        ? hotelRoomsSummary.displayTotalStr
+        : null
+      : selected
+        ? service === "restaurants"
+          ? "0"
+          : selected.totalAmount && user && selected.discountPercent !== 5
+            ? applyMemberDiscountDecimalString(selected.totalAmount, true)
+            : selected.totalAmount
+        : null;
 
   const originalTotal =
-    selected && service !== "restaurants"
-      ? selected.originalTotalAmount ?? selected.totalAmount ?? null
+    service === "hotels"
+      ? hasHotelSelection
+        ? hotelRoomsSummary.originalTotalStr
+        : null
+      : selected && service !== "restaurants"
+        ? selected.originalTotalAmount ?? selected.totalAmount ?? null
+        : null;
+
+  const discountAmountStr =
+    user &&
+    service !== "restaurants" &&
+    originalTotal &&
+    total &&
+    originalTotal !== total
+      ? centsToDecimalString(decimalToCents(originalTotal) - decimalToCents(total))
       : null;
 
   const categoryBadge = useMemo(() => {
@@ -904,9 +1318,8 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
     [today],
   );
 
-  // Show 2-column checkout split ONLY when an option is selected OR for Restaurant F&B summary
-  const hasCheckoutColumn = Boolean(selected && checked);
-  const showRestaurantTwoCol = service === "restaurants" || hasCheckoutColumn;
+  // Keep 2-column layout ONLY for Restaurant F&B benefits; hotels & attractions stay full-width while checkout opens in a floating modal
+  const showRestaurantTwoCol = service === "restaurants";
 
   const signatureDishes = useMemo(() => {
     const avg = place?.restaurant_details?.average_cost_per_person;
@@ -1505,17 +1918,57 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                           />
                         </label>
                       </fieldset>
-                      <button
-                        type="submit"
-                        className="button primary hotel-filter-submit"
-                        disabled={busy || !!attempt}
-                      >
-                        {busy && !attempt ? "Đang kiểm tra…" : "Kiểm tra còn chỗ"}
-                      </button>
+                      {hasHotelSelection ? (
+                        <button
+                          type="button"
+                          className="button primary hotel-filter-submit hotel-book-trigger"
+                          disabled={busy || !!attempt}
+                          onClick={openHotelConfirmModal}
+                        >
+                          {targetRooms > 1
+                            ? `Đặt phòng (${selectedRoomIds.length} loại)`
+                            : "Đặt phòng"}
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          className="button primary hotel-filter-submit"
+                          disabled={busy || !!attempt}
+                        >
+                          {busy && !attempt ? "Đang kiểm tra…" : "Kiểm tra còn chỗ"}
+                        </button>
+                      )}
                     </form>
-                    <p className="booking-meta">
-                      Giá tính theo từng đêm và số phòng; không tính ngày trả phòng. Sức chứa người lớn/trẻ em theo cấu hình từng phòng, chưa áp dụng chính sách tuổi.
-                    </p>
+                    {options && checked && targetRooms > 1 ? (
+                      <div className="hotel-multi-selection-bar" role="status">
+                        <div className="hotel-multi-selection-copy">
+                          <strong>
+                            Đã chọn {selectedRoomIds.length}/{maxRoomTypes} loại phòng
+                          </strong>
+                        </div>
+                        {selectedRoomIds.length > 0 ? (
+                          <div className="hotel-selected-chips">
+                            {selectedRoomIds.map((rid) => {
+                              const opt = hotelOptionById.get(rid);
+                              if (!opt) return null;
+                              return (
+                                <span key={rid} className="hotel-selected-chip">
+                                  <span>{optionName(opt)}</span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Bỏ chọn ${optionName(opt)}`}
+                                    disabled={busy || !!attempt}
+                                    onClick={() => removeHotelRoom(rid)}
+                                  >
+                                    <Icon name="close" size={16} />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </>
                 ) : null}
 
@@ -1597,13 +2050,27 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                           />
                         </label>
                       </fieldset>
-                      <button
-                        type="submit"
-                        className="button primary"
-                        disabled={busy || !!attempt}
-                      >
-                        {busy && !attempt ? "Đang kiểm tra…" : "Kiểm tra còn chỗ"}
-                      </button>
+                      {selected && checked ? (
+                        <button
+                          type="button"
+                          className="button primary"
+                          disabled={busy || !!attempt}
+                          onClick={() => {
+                            setError("");
+                            setConfirmOpen(true);
+                          }}
+                        >
+                          Đặt vé
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          className="button primary"
+                          disabled={busy || !!attempt}
+                        >
+                          {busy && !attempt ? "Đang kiểm tra…" : "Kiểm tra còn chỗ"}
+                        </button>
+                      )}
                     </form>
                   </>
                 ) : null}
@@ -1738,13 +2205,27 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                       </div>
 
                       <div className="fb-submit-row">
-                        <button
-                          type="submit"
-                          className="button primary"
-                          disabled={busy || !!attempt}
-                        >
-                          {busy && !attempt ? "Đang kiểm tra…" : "Kiểm tra còn chỗ"}
-                        </button>
+                        {selected && checked ? (
+                          <button
+                            type="button"
+                            className="button primary"
+                            disabled={busy || !!attempt}
+                            onClick={() => {
+                              setError("");
+                              setConfirmOpen(true);
+                            }}
+                          >
+                            Đặt bàn
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            className="button primary"
+                            disabled={busy || !!attempt}
+                          >
+                            {busy && !attempt ? "Đang kiểm tra…" : "Kiểm tra còn chỗ"}
+                          </button>
+                        )}
                         <span className="booking-meta">
                           Giữ bàn miễn phí (0đ) · Khung giờ đến {choice.startTime}
                         </span>
@@ -1884,26 +2365,39 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
 
                     {options.map((o) => {
                       const optId = optionId(o);
-                      const isSelected = Boolean(selected && optionId(selected) === optId);
+                      const isHotel = service === "hotels";
+                      const roomId = o.roomTypeId ?? -1;
+                      const isSelected = isHotel
+                        ? selectedRoomIds.includes(roomId)
+                        : Boolean(selected && optionId(selected) === optId);
+                      const hotelSelectable = isHotel ? isHotelOptionSelectable(o, checked) : o.available;
+                      const effectiveAvailable = isHotel ? hotelSelectable : o.available;
+                      const effectiveReason =
+                        isHotel && o.available && !hotelSelectable ? "MISSING_CAPACITY" : o.reason;
+                      const limitReached =
+                        isHotel &&
+                        targetRooms > 1 &&
+                        !isSelected &&
+                        selectedRoomIds.length >= maxRoomTypes;
                       const roomMeta =
-                        service === "hotels" && o.roomTypeId != null
+                        isHotel && o.roomTypeId != null
                           ? roomTypeById.get(o.roomTypeId)
                           : undefined;
                       const showOriginalPrice =
-                        o.available &&
+                        effectiveAvailable &&
                         o.discountPercent === 5 &&
                         o.originalTotalAmount &&
                         o.totalAmount &&
                         o.originalTotalAmount !== o.totalAmount;
 
                       // Hotels Room Matrix Row (30% Left / 70% Right)
-                      if (service === "hotels") {
+                      if (isHotel) {
                         return (
                           <article
                             key={optId}
                             id={optId != null ? `room-row-${optId}` : undefined}
                             className={`service-option room-matrix-row ${isSelected ? "is-selected" : ""
-                              } ${!o.available ? "is-unavailable" : ""}`}
+                              } ${!effectiveAvailable ? "is-unavailable" : ""}`}
                           >
                             <div className="room-matrix-left">
                               <RoomThumb
@@ -1942,7 +2436,7 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                                 <div className="room-rate-info">
                                   <div className="bento-option-head">
                                     <strong>Gói đặt phòng trực tuyến</strong>
-                                    {o.available ? (
+                                    {effectiveAvailable ? (
                                       <span className="bento-avail-badge is-ok">
                                         {o.availableRooms != null
                                           ? `Còn ${o.availableRooms} phòng`
@@ -1959,10 +2453,10 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                                       {o.maxChildren ?? "chưa rõ"} trẻ em
                                     </span>
                                   </p>
-                                  <p className={o.available ? "room-policy-green" : "booking-meta"}>
-                                    <Icon name={o.available ? "done" : "info"} size={16} />
+                                  <p className={effectiveAvailable ? "room-policy-green" : "booking-meta"}>
+                                    <Icon name={effectiveAvailable ? "done" : "info"} size={16} />
                                     <span>
-                                      {o.available
+                                      {effectiveAvailable
                                         ? "Miễn phí hủy trước 00:00 ngày nhận phòng"
                                         : o.availableRooms == null
                                           ? "Chưa đủ tồn theo ngày"
@@ -1977,42 +2471,44 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                                       {money(o.originalTotalAmount!)}
                                     </span>
                                   ) : null}
-                                  <strong className={o.available ? "room-price-strong" : "room-price-unavail"}>
-                                    {o.available
+                                  <strong className={effectiveAvailable ? "room-price-strong" : "room-price-unavail"}>
+                                    {effectiveAvailable
                                       ? o.totalAmount != null
-                                        ? `${money(o.totalAmount)}${o.discountPercent === 5
+                                        ? `${money(o.totalAmount)}${targetRooms > 1 ? ` / phòng (${o.nights?.length ?? 1} đêm)` : ""}${o.discountPercent === 5
                                           ? " (Đã giảm 5% thành viên)"
                                           : ""
                                         }`
                                         : "Chưa có giá"
-                                      : reasonText[o.reason ?? ""] ??
+                                      : reasonText[effectiveReason ?? ""] ??
                                       "Chưa mở bán hoặc không đủ chỗ theo ngày đã chọn."}
                                   </strong>
-                                  {o.available ? (
+                                  {effectiveAvailable ? (
                                     <span className="room-tax-note">
-                                      Giá cấu hình cho toàn kỳ · Giữ tồn kho ngay khi đặt
+                                      {targetRooms > 1
+                                        ? "Giá 1 phòng cho toàn kỳ · Chọn số lượng khi bấm Đặt phòng"
+                                        : "Giá cấu hình cho toàn kỳ · Giữ tồn kho ngay khi đặt"}
                                     </span>
                                   ) : null}
 
-                                  {o.available ? (
+                                  {effectiveAvailable ? (
                                     <button
                                       type="button"
-                                      className={`button ${isSelected ? "primary" : "secondary"}`}
+                                      className={`button ${isSelected ? "hotel-deselect-btn" : "secondary"}`}
                                       disabled={
                                         busy ||
                                         !!attempt ||
+                                        limitReached ||
                                         !o.quoteToken ||
                                         o.totalAmount == null ||
                                         o.currency !== "VND"
                                       }
-                                      onClick={() => {
-                                        setSelected(o);
-                                        setReview(false);
-                                        setError("");
-                                        setNotice("");
-                                      }}
+                                      onClick={() => toggleHotelRoom(roomId)}
                                     >
-                                      {isSelected ? "Đã chọn" : "Chọn lựa chọn này"}
+                                      {isSelected
+                                        ? "Hủy chọn"
+                                        : limitReached
+                                          ? `Đã đủ ${maxRoomTypes} loại`
+                                          : "Chọn lựa chọn này"}
                                     </button>
                                   ) : null}
                                 </div>
@@ -2090,9 +2586,9 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                                     }
                                     onClick={() => {
                                       setSelected(o);
-                                      setReview(false);
                                       setError("");
                                       setNotice("");
+                                      setConfirmOpen(true);
                                     }}
                                   >
                                     {isSelected ? "Đã chọn" : "Chọn lựa chọn này"}
@@ -2173,9 +2669,9 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                                   disabled={busy || !!attempt || !o.quoteToken}
                                   onClick={() => {
                                     setSelected(o);
-                                    setReview(false);
                                     setError("");
                                     setNotice("");
+                                    setConfirmOpen(true);
                                   }}
                                 >
                                   {isSelected ? "Đã chọn" : "Chọn lựa chọn này"}
@@ -2191,144 +2687,184 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
               </section>
             </div>
 
-            {/* Right Column: Shown ONLY for Restaurant F&B Benefits (when unselected) OR active Booking Checkout! */}
+            {/* Right Column: Shown ONLY for Restaurant F&B Benefits */}
             {showRestaurantTwoCol ? (
-              selected && checked ? (
-                <aside
-                  className="booking-card service-summary bento-summary-card"
-                  aria-labelledby="booking-summary-title"
+              <aside className="booking-card fb-benefits-card" aria-label="Tóm tắt ưu đãi đặt bàn">
+                <h2>Ưu đãi giữ bàn trước</h2>
+                <div className="fb-benefits-preview">
+                  <div>
+                    <span>Ngày dự kiến</span>
+                    <strong>{choice.startDate ? day(choice.startDate) : "Chưa chọn"}</strong>
+                  </div>
+                  <div>
+                    <span>Giờ đến</span>
+                    <strong>{choice.startTime}</strong>
+                  </div>
+                  <div>
+                    <span>Số khách</span>
+                    <strong>{choice.guestCount} khách</strong>
+                  </div>
+                  <div>
+                    <span>Khu vực ngồi</span>
+                    <strong>{seatingArea}</strong>
+                  </div>
+                </div>
+                <ul className="fb-benefits-list">
+                  <li>
+                    <Icon name="done" size={16} />
+                    <span>Miễn phí giữ bàn trước (0đ), không thu tiền cọc</span>
+                  </li>
+                  <li>
+                    <Icon name="done" size={16} />
+                    <span>Hủy hoặc đổi kế hoạch miễn phí trước giờ đến</span>
+                  </li>
+                  <li>
+                    <Icon name="done" size={16} />
+                    <span>Thanh toán món ăn trực tiếp tại nhà hàng</span>
+                  </li>
+                </ul>
+                <button
+                  type="button"
+                  className="button primary bento-summary-cta"
+                  disabled={busy || !!attempt}
+                  onClick={() => checkAvailability()}
                 >
-                  <div className="bento-summary-header">
-                    <h2 ref={summaryHeading} tabIndex={-1} id="booking-summary-title">
-                      Xác nhận thông tin đặt chỗ
-                    </h2>
-                    <button
-                      type="button"
-                      className="text-link bento-clear-selection"
-                      disabled={busy || !!attempt}
-                      onClick={() => {
-                        setSelected(null);
-                        setReview(false);
-                      }}
-                    >
-                      Đổi lựa chọn
-                    </button>
-                  </div>
+                  Giữ bàn ngay (Miễn phí đặt trước)
+                </button>
+              </aside>
+            ) : null}
+          </div>
 
-                  <div className="bento-summary-selection">
-                    <h3>{optionName(selected)}</h3>
-                    <p className="bento-summary-when">
-                      <Icon name="date" size={16} />
-                      <span>
-                        {day(checked.startDate)}
-                        {service === "hotels"
-                          ? ` → ${day(checked.endDate)}`
-                          : service === "restaurants"
-                            ? ` · Đến lúc ${checked.startTime}`
-                            : ""}
-                      </span>
-                    </p>
-                    <p className="bento-summary-guests">
-                      <Icon name="members" size={16} />
-                      <span>
-                        {service === "hotels"
-                          ? `${checked.quantity} phòng · ${checked.adults} người lớn · ${checked.children} trẻ em`
-                          : service === "restaurants"
-                            ? `1 bàn · ${checked.guestCount} khách (${seatingArea})`
-                            : `${checked.quantity} vé`}
-                      </span>
-                    </p>
-                  </div>
+          {/* Full-width Location & Nearby Places Card */}
+          <ServiceLocationCard
+            placeId={place.id}
+            destinationId={place.destination_id}
+            destinationName={place.destinations?.name}
+            name={place.name}
+            address={place.address_full}
+            latitude={place.latitude}
+            longitude={place.longitude}
+          />
 
-                  {selected.nights ? (
-                    <div className="booking-price-table">
-                      <table>
-                        <caption>Giá từng đêm cho {checked.quantity} phòng</caption>
-                        <thead>
-                          <tr>
-                            <th>Đêm lưu trú</th>
-                            <th>Giá/phòng</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {selected.nights.map((n) => (
-                            <tr key={n.date}>
-                              <td>{day(n.date)}</td>
-                              <td>{money(n.price)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      <p>
-                        {selected.nights.length} đêm × {checked.quantity} phòng; tổng được tính từ giá từng đêm.
-                      </p>
-                    </div>
-                  ) : null}
+          {/* Full-width Social Proof Reviews & Collapsible Write Review */}
+          <ServiceReviewsSection
+            placeId={place.id}
+            placeName={place.name}
+            onRequireAuth={() => auth.current?.showModal()}
+            favoriteSync={favoriteSync}
+            onEngagementChange={handleEngagementChange}
+          />
+        </>
+      )}
 
-                  {user &&
-                    service !== "restaurants" &&
-                    originalTotal &&
-                    total &&
-                    originalTotal !== total ? (
-                    <div className="bento-discount-line">
-                      <span>Giá gốc trước ưu đãi</span>
-                      <span className="bento-price-old">{money(originalTotal)}</span>
-                    </div>
-                  ) : null}
+      {/* Floating Booking Confirmation Modal */}
+      <dialog
+        ref={confirmDialogRef}
+        className="tm-dialog account-dialog booking-confirm-dialog"
+        aria-labelledby="booking-summary-title"
+        onCancel={(e) => {
+          if (busy || attempt) {
+            e.preventDefault();
+          } else {
+            setConfirmOpen(false);
+          }
+        }}
+        onClose={() => {
+          if (!busy && !attempt) setConfirmOpen(false);
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy && !attempt) {
+            setConfirmOpen(false);
+          }
+        }}
+      >
+        {checked && (service === "hotels" || selected) ? (
+          <div className="booking-confirm-shell">
+            <header className="booking-confirm-header">
+              <button
+                type="button"
+                className="icon-button acc-modal-close booking-confirm-close"
+                aria-label="Đóng xác nhận đặt chỗ"
+                disabled={busy || !!attempt}
+                onClick={() => setConfirmOpen(false)}
+              >
+                <Icon name="close" size={20} />
+              </button>
+              <h2 ref={summaryHeading} tabIndex={-1} id="booking-summary-title">
+                Xác nhận thông tin đặt chỗ
+              </h2>
+              <div className="booking-confirm-pills">
+                <span className="booking-confirm-pill">
+                  <Icon
+                    name={
+                      service === "hotels"
+                        ? "hotel"
+                        : service === "restaurants"
+                          ? "restaurant"
+                          : "explore"
+                    }
+                    size={16}
+                  />
+                  <span>{place?.name}</span>
+                </span>
+                <span className="booking-confirm-pill">
+                  <Icon name="date" size={16} />
+                  <span>
+                    {day(checked.startDate)}
+                    {service === "hotels"
+                      ? ` → ${day(checked.endDate)} (${hotelRoomsSummary.entries[0]?.nightsCount ?? Math.max(1, Math.round((Date.parse(checked.endDate) - Date.parse(checked.startDate)) / 86400000) || 1)} đêm)`
+                      : service === "restaurants"
+                        ? ` · ${checked.startTime}`
+                        : ""}
+                  </span>
+                </span>
+                <span className="booking-confirm-pill">
+                  <Icon name="members" size={16} />
+                  <span>
+                    {service === "hotels"
+                      ? `${checked.adults} người lớn${Number(checked.children) > 0 ? ` · ${checked.children} trẻ em` : ""}`
+                      : service === "restaurants"
+                        ? `${checked.guestCount} khách (${seatingArea})`
+                        : `${checked.quantity} vé`}
+                  </span>
+                </span>
+              </div>
+            </header>
 
-                  <div className="booking-total">
-                    <span>
-                      {service === "restaurants"
-                        ? "Tiền trả trước"
-                        : user
-                          ? "Tổng tiền (đã giảm 5%)"
-                          : "Tổng tiền"}
-                    </span>
-                    <strong>{total == null ? "Chưa có giá" : money(total)}</strong>
-                  </div>
-
-                  {service === "restaurants" ? (
-                    <p className="booking-meta">Không bao gồm chi phí ăn uống.</p>
-                  ) : null}
-
-                  <div className="booking-policy">
-                    <p>
-                      Hủy toàn bộ đơn trước{" "}
-                      {service === "restaurants" ? `giờ ${checked.startTime}` : "00:00"} ngày{" "}
-                      {day(checked.startDate)} (giờ Việt Nam), khi đơn đang chờ xử lý hoặc đã xác nhận.
-                    </p>
-                    <p>
-                      Đơn chờ xử lý giữ chỗ đến khi được hủy hoặc xử lý. Hệ thống hiện chưa tự hết hạn giữ chỗ. Đặt thành công chưa có nghĩa đã thanh toán.
-                    </p>
-                  </div>
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setContact({ ...contactValue });
-                      setReview(true);
-                      setError("");
-                      requestAnimationFrame(() => confirmHeading.current?.focus());
-                    }}
+            <form
+              className="booking-confirm-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setContact({ ...contactValue });
+                setError("");
+                if (!user) {
+                  auth.current?.showModal();
+                  return;
+                }
+                void book();
+              }}
+            >
+              <div className="booking-confirm-body">
+                <div className="booking-confirm-left">
+                  <fieldset
+                    className="booking-fields contact-fields"
+                    disabled={busy || !!attempt}
                   >
-                    <fieldset
-                      className="booking-fields contact-fields"
-                      disabled={busy || !!attempt || review}
-                    >
-                      <legend>Thông tin liên hệ</legend>
-                      <label>
-                        Họ và tên
-                        <input
-                          name="contactName"
-                          required
-                          maxLength={120}
-                          autoComplete="name"
-                          value={contactValue.contactName}
-                          onChange={(e) =>
-                            setContact({ ...contactValue, contactName: e.target.value })
-                          }
-                        />
-                      </label>
+                    <legend>Thông tin liên hệ</legend>
+                    <label>
+                      Họ và tên
+                      <input
+                        name="contactName"
+                        required
+                        maxLength={120}
+                        autoComplete="name"
+                        value={contactValue.contactName}
+                        onChange={(e) =>
+                          setContact({ ...contactValue, contactName: e.target.value })
+                        }
+                      />
+                    </label>
+                    <div className="booking-confirm-contact-grid">
                       <label>
                         Email
                         <input
@@ -2358,142 +2894,280 @@ export function ServiceBooking({ service, id }: { service: Service; id: number }
                           }
                         />
                       </label>
-                    </fieldset>
-                    {!review ? (
-                      <button type="submit" className="button primary bento-summary-cta" disabled={busy}>
-                        Kiểm tra thông tin
-                      </button>
-                    ) : null}
-                  </form>
+                    </div>
+                    <label>
+                      Yêu cầu đặc biệt (không bắt buộc)
+                      <textarea
+                        name="specialRequest"
+                        rows={4}
+                        maxLength={500}
+                        placeholder="Ví dụ: phòng tầng cao, giường đôi, nhận phòng sớm..."
+                        value={specialRequest}
+                        onChange={(e) => setSpecialRequest(e.target.value)}
+                      />
+                    </label>
+                  </fieldset>
 
-                  {review ? (
-                    <section className="booking-review">
-                      <h3 ref={confirmHeading} tabIndex={-1}>
-                        Xác nhận đặt dịch vụ
-                      </h3>
-                      <p>
-                        {contactValue.contactName} · {contactValue.contactEmail} ·{" "}
-                        {contactValue.contactPhone}
-                      </p>
-                      <p>
-                        Xác nhận lựa chọn, giá và điều kiện hủy ở trên. Server sẽ kiểm tra lại giá và còn chỗ trước khi tạo đơn.
-                      </p>
-                      {attempt && !busy ? (
-                        <p role="status">
-                          Chưa xác định kết quả yêu cầu. Thử lại dùng cùng mã yêu cầu để tránh tạo trùng; bạn cũng có thể kiểm tra{" "}
+                  {error ? (
+                    <p ref={modalErrorRef} tabIndex={-1} className="booking-error" role="alert">
+                      {error}
+                    </p>
+                  ) : (
+                    <p ref={modalErrorRef} tabIndex={-1} className="booking-error sr-only" role="alert" />
+                  )}
+
+                  {attempt && !busy ? (
+                    <p className="booking-notice" role="status">
+                      Chưa xác định kết quả yêu cầu. Thử lại dùng cùng mã yêu cầu để tránh tạo trùng; bạn cũng có thể kiểm tra{" "}
+                      <button
+                        type="button"
+                        className="text-link"
+                        onClick={() => {
+                          setConfirmOpen(false);
+                          window.dispatchEvent(
+                            new CustomEvent("tripmate:open-account", {
+                              detail: { mode: "bookings" },
+                            }),
+                          );
+                        }}
+                      >
+                        đơn của tôi
+                      </button>
+                      .
+                    </p>
+                  ) : null}
+                </div>
+
+                <aside className="booking-confirm-summary-panel">
+                  <h3>
+                    {service === "hotels"
+                      ? "Tóm tắt phòng đã chọn"
+                      : service === "restaurants"
+                        ? "Tóm tắt bàn đã chọn"
+                        : "Tóm tắt vé đã chọn"}
+                  </h3>
+
+                  {service === "hotels" ? (
+                    <div className="booking-confirm-rooms">
+                      {hotelRoomsSummary.entries.length === 0 ? (
+                        <div className="booking-confirm-empty">
+                          <p>Bạn đã bỏ chọn tất cả loại phòng.</p>
                           <button
                             type="button"
-                            className="text-link"
-                            onClick={() =>
-                              window.dispatchEvent(
-                                new CustomEvent("tripmate:open-account", {
-                                  detail: { mode: "bookings" },
-                                }),
-                              )
-                            }
+                            className="button secondary"
+                            onClick={() => setConfirmOpen(false)}
                           >
-                            đơn của tôi
+                            Quay lại chọn phòng
                           </button>
-                          .
-                        </p>
+                        </div>
+                      ) : (
+                        hotelRoomsSummary.entries.map((entry) => {
+                          const maxAvail = Math.min(entry.option.availableRooms ?? 100, 100);
+                          return (
+                            <article
+                              key={entry.roomId}
+                              className={`booking-confirm-room-card ${entry.qty === 0 ? "is-zero" : ""}`}
+                            >
+                              <div className="booking-confirm-room-top">
+                                <div>
+                                  <h4>{optionName(entry.option)}</h4>
+                                  <p className="booking-confirm-room-cap">
+                                    Tối đa {entry.option.maxAdults ?? "—"} người lớn
+                                    {(entry.option.maxChildren ?? 0) > 0
+                                      ? ` · ${entry.option.maxChildren} trẻ em`
+                                      : ""}
+                                    {" · "}
+                                    {entry.nightsCount} đêm
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="booking-room-remove-btn"
+                                  aria-label={`Bỏ chọn ${optionName(entry.option)}`}
+                                  disabled={busy || !!attempt}
+                                  onClick={() => removeHotelRoom(entry.roomId)}
+                                >
+                                  <Icon name="close" size={16} />
+                                </button>
+                              </div>
+
+                              <div className="booking-confirm-room-bottom">
+                                <div
+                                  className="booking-room-qty-stepper"
+                                  aria-label={`Số lượng phòng ${optionName(entry.option)}`}
+                                >
+                                  <button
+                                    type="button"
+                                    aria-label={`Giảm số lượng ${optionName(entry.option)}`}
+                                    disabled={busy || !!attempt || entry.qty <= 0}
+                                    onClick={() =>
+                                      setHotelRoomQuantity(entry.roomId, entry.qty - 1, maxAvail)
+                                    }
+                                  >
+                                    <Icon name="minus" size={16} />
+                                  </button>
+                                  <span>{entry.qty}</span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Tăng số lượng ${optionName(entry.option)}`}
+                                    disabled={busy || !!attempt || entry.qty >= maxAvail}
+                                    onClick={() =>
+                                      setHotelRoomQuantity(entry.roomId, entry.qty + 1, maxAvail)
+                                    }
+                                  >
+                                    <Icon name="plus" size={16} />
+                                  </button>
+                                </div>
+
+                                <div className="booking-confirm-room-subtotal">
+                                  {entry.qty === 0 ? (
+                                    <div className="booking-confirm-line-price">
+                                      <span className="booking-room-zero-tag">Không đặt</span>
+                                      <strong>0đ</strong>
+                                    </div>
+                                  ) : (
+                                    <div className="booking-confirm-line-price">
+                                      {user && entry.lineOriginalStr !== entry.lineDisplayStr ? (
+                                        <span className="bento-price-old">
+                                          {moneyCompact(entry.lineOriginalStr)}
+                                        </span>
+                                      ) : null}
+                                      <strong>{moneyCompact(entry.lineDisplayStr)}</strong>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })
+                      )}
+
+                      {hotelRoomsSummary.entries.length > 0 ? (
+                        <div className="booking-confirm-room-alerts">
+                          {hotelRoomsSummary.totalActiveRooms > 0 &&
+                          hotelRoomsSummary.totalActiveRooms !== targetRooms ? (
+                            <p className="booking-meta">
+                              Đang đặt {hotelRoomsSummary.totalActiveRooms} phòng (tìm kiếm ban đầu:{" "}
+                              {targetRooms} phòng).
+                            </p>
+                          ) : null}
+                          {hotelRoomsSummary.totalActiveRooms === 0 ? (
+                            <p className="booking-error" role="status">
+                              Vui lòng chọn số lượng ít nhất 1 phòng để đặt.
+                            </p>
+                          ) : !hotelRoomsSummary.capacityOk ? (
+                            <p className="booking-error" role="status">
+                              Tổng sức chứa các phòng đã chọn (tối đa{" "}
+                              {hotelRoomsSummary.totalMaxAdults} người lớn,{" "}
+                              {hotelRoomsSummary.totalMaxChildren} trẻ em) chưa đủ cho{" "}
+                              {checked.adults} người lớn, {checked.children} trẻ em.
+                            </p>
+                          ) : null}
+                        </div>
                       ) : null}
-                      <div className="booking-actions">
-                        <button
-                          type="button"
-                          className="button primary"
-                          disabled={busy}
-                          onClick={book}
-                        >
-                          {busy
-                            ? "Đang tạo đơn…"
-                            : !user
-                              ? "Đăng nhập để xác nhận"
-                              : attempt
-                                ? "Thử lại cùng yêu cầu"
-                                : "Xác nhận đặt"}
-                        </button>
-                        <button
-                          type="button"
-                          className="button secondary"
-                          disabled={busy || !!attempt}
-                          onClick={() => setReview(false)}
-                        >
-                          Sửa liên hệ
-                        </button>
-                      </div>
-                    </section>
+                    </div>
+                  ) : selected ? (
+                    <div className="booking-confirm-rooms">
+                      <article className="booking-confirm-room-card">
+                        <div className="booking-confirm-room-top">
+                          <div>
+                            <h4>{optionName(selected)}</h4>
+                            <p className="booking-confirm-room-cap">
+                              {service === "restaurants"
+                                ? `1 bàn · ${checked.guestCount} khách (${seatingArea})`
+                                : `${checked.quantity} vé · ${day(checked.startDate)}`}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="booking-room-remove-btn"
+                            aria-label={`Bỏ chọn ${optionName(selected)}`}
+                            disabled={busy || !!attempt}
+                            onClick={() => {
+                              setSelected(null);
+                              setConfirmOpen(false);
+                            }}
+                          >
+                            <Icon name="close" size={16} />
+                          </button>
+                        </div>
+                      </article>
+                    </div>
                   ) : null}
-                </aside>
-              ) : (
-                /* Restaurant-only F&B Reservation Summary Card (replaces generic static filler) */
-                <aside className="booking-card fb-benefits-card" aria-label="Tóm tắt ưu đãi đặt bàn">
-                  <h2>Ưu đãi giữ bàn trước</h2>
-                  <div className="fb-benefits-preview">
-                    <div>
-                      <span>Ngày dự kiến</span>
-                      <strong>{choice.startDate ? day(choice.startDate) : "Chưa chọn"}</strong>
+
+                  <div className="booking-confirm-totals">
+                    {discountAmountStr && originalTotal ? (
+                      <>
+                        <div className="booking-confirm-price-row">
+                          <span>Giá gốc</span>
+                          <span>{moneyCompact(originalTotal)}</span>
+                        </div>
+                        <div className="booking-confirm-price-row is-discount">
+                          <span>
+                            Ưu đãi thành viên <em className="booking-discount-pill">-5%</em>
+                          </span>
+                          <span className="booking-discount-value">
+                            -{moneyCompact(discountAmountStr)}
+                          </span>
+                        </div>
+                      </>
+                    ) : null}
+                    <div className="booking-confirm-total-row">
+                      <span>
+                        {service === "restaurants" ? "Tiền trả trước" : "Tổng thanh toán"}
+                      </span>
+                      <strong>{total == null ? "Chưa có giá" : moneyCompact(total)}</strong>
                     </div>
-                    <div>
-                      <span>Giờ đến</span>
-                      <strong>{choice.startTime}</strong>
-                    </div>
-                    <div>
-                      <span>Số khách</span>
-                      <strong>{choice.guestCount} khách</strong>
-                    </div>
-                    <div>
-                      <span>Khu vực ngồi</span>
-                      <strong>{seatingArea}</strong>
-                    </div>
+                    {!user && service !== "restaurants" ? (
+                      <p className="booking-meta">
+                        Đăng nhập thành viên TripMate để nhận ưu đãi -5%.
+                      </p>
+                    ) : null}
+                    {service === "restaurants" ? (
+                      <p className="booking-meta">Không bao gồm chi phí ăn uống.</p>
+                    ) : null}
                   </div>
-                  <ul className="fb-benefits-list">
-                    <li>
-                      <Icon name="done" size={16} />
-                      <span>Miễn phí giữ bàn trước (0đ), không thu tiền cọc</span>
-                    </li>
-                    <li>
-                      <Icon name="done" size={16} />
-                      <span>Hủy hoặc đổi kế hoạch miễn phí trước giờ đến</span>
-                    </li>
-                    <li>
-                      <Icon name="done" size={16} />
-                      <span>Thanh toán món ăn trực tiếp tại nhà hàng</span>
-                    </li>
-                  </ul>
-                  <button
-                    type="button"
-                    className="button primary bento-summary-cta"
-                    disabled={busy || !!attempt}
-                    onClick={() => checkAvailability()}
-                  >
-                    Giữ bàn ngay (Miễn phí đặt trước)
-                  </button>
                 </aside>
-              )
-            ) : null}
+              </div>
+
+              <footer className="booking-confirm-footer">
+                <button
+                  type="button"
+                  className="button secondary booking-confirm-back-btn"
+                  disabled={busy || !!attempt}
+                  onClick={() => setConfirmOpen(false)}
+                >
+                  <Icon name="previous" size={16} />
+                  <span>Quay lại</span>
+                </button>
+                <button
+                  type="submit"
+                  className="button booking-confirm-submit-btn"
+                  disabled={
+                    busy ||
+                    (service === "hotels" &&
+                      (hotelRoomsSummary.totalActiveRooms === 0 ||
+                        !hotelRoomsSummary.capacityOk ||
+                        !hotelRoomsSummary.stockOk))
+                  }
+                >
+                  {busy
+                    ? "Đang tạo đơn…"
+                    : !user
+                      ? "Đăng nhập để đặt"
+                      : attempt
+                        ? "Thử lại cùng yêu cầu"
+                        : service === "hotels"
+                          ? "Xác nhận đặt phòng"
+                          : service === "restaurants"
+                            ? "Xác nhận đặt bàn"
+                            : "Xác nhận đặt vé"}
+                </button>
+              </footer>
+            </form>
           </div>
-
-          {/* Full-width Location & Nearby Places Card */}
-          <ServiceLocationCard
-            placeId={place.id}
-            destinationId={place.destination_id}
-            destinationName={place.destinations?.name}
-            name={place.name}
-            address={place.address_full}
-            latitude={place.latitude}
-            longitude={place.longitude}
-          />
-
-          {/* Full-width Social Proof Reviews & Collapsible Write Review */}
-          <ServiceReviewsSection
-            placeId={place.id}
-            placeName={place.name}
-            onRequireAuth={() => auth.current?.showModal()}
-            favoriteSync={favoriteSync}
-            onEngagementChange={handleEngagementChange}
-          />
-        </>
-      )}
+        ) : null}
+      </dialog>
 
       <dialog
         ref={auth}
